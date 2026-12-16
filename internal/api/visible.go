@@ -18,6 +18,7 @@ import (
 	"github.com/arturoeanton/repo-atlas/internal/analysis/summary"
 	"github.com/arturoeanton/repo-atlas/internal/graph"
 	"github.com/arturoeanton/repo-atlas/internal/metrics"
+	"github.com/arturoeanton/repo-atlas/internal/store"
 	"github.com/arturoeanton/repo-atlas/internal/store/db"
 )
 
@@ -62,7 +63,11 @@ func (s *Server) visibleResult(ctx context.Context, u db.User, ws db.Workspace) 
 			allowed[rv.Name] = true
 		}
 	}
-	return restrictLoaded(l, allowed), allowed, nil
+	links, err := s.Store.WorkspaceLinks(ctx, ws.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return restrictLinked(l, allowed, links), allowed, nil
 }
 
 // views caches restricted results by result id and hidden repo set: users
@@ -137,6 +142,26 @@ func purgeViews(ids []int64) {
 // a hidden repo (an edge, a flow step, a key file, a name) survives. Data
 // model and inspections are filtered by repo.
 func restrictLoaded(l *Loaded, allowed map[string]bool) *Loaded {
+	return restrictLinked(l, allowed, nil)
+}
+
+// restrictLinked is restrictLoaded plus the links people declared in the
+// workspace (where a package client goes): a link applies when both repos
+// are visible and the client is still in the analysis; then the view is
+// rebuilt with the edge, so topology, flows, reports and the agent all see it.
+func restrictLinked(l *Loaded, allowed map[string]bool, all []store.WorkspaceLink) *Loaded {
+	var links []store.WorkspaceLink
+	for _, k := range all {
+		if !allowed[k.FromRepo] || !allowed[k.ToRepo] || k.FromRepo == k.ToRepo {
+			continue
+		}
+		for _, r := range l.Result.Repos {
+			if r.Repo.Name == k.FromRepo && hasClient(r, k.ClientType) {
+				links = append(links, k)
+				break
+			}
+		}
+	}
 	var hidden []string
 	for _, rv := range l.Data.Repos {
 		if !allowed[rv.Name] {
@@ -148,15 +173,47 @@ func restrictLoaded(l *Loaded, allowed map[string]bool) *Loaded {
 			hidden = append(hidden, r.Repo.Name)
 		}
 	}
-	if len(hidden) == 0 {
+	if len(hidden) == 0 && len(links) == 0 {
 		return l
 	}
 	sort.Strings(hidden)
 	key := fmt.Sprintf("%d|%s", l.ResultID, strings.Join(hidden, "\x00"))
+	for _, k := range links {
+		key += "|" + k.FromRepo + "\x00" + k.ClientType + "\x00" + k.ToRepo + "\x00" + k.By
+	}
 	if v := getView(key); v != nil {
 		return v
 	}
-	return putView(key, l.ResultID, buildView(l, allowed))
+	return putView(key, l.ResultID, buildView(l, allowed, links))
+}
+
+func hasClient(r model.RepoResult, typ string) bool {
+	for _, c := range r.Clients {
+		if c.Type == typ {
+			return true
+		}
+	}
+	return false
+}
+
+// withLinks returns r with its clients' targets set from the declared links
+// and without stored suggestions (recomputed from the visible repos only).
+func withLinks(r model.RepoResult, links []store.WorkspaceLink) model.RepoResult {
+	if len(r.Clients) == 0 {
+		return r
+	}
+	cs := make([]model.ExternalClient, len(r.Clients))
+	for i, c := range r.Clients {
+		c.Suggest, c.Target, c.TargetBy = nil, "", ""
+		for _, k := range links {
+			if k.FromRepo == r.Repo.Name && k.ClientType == c.Type {
+				c.Target, c.TargetBy = k.ToRepo, k.By
+			}
+		}
+		cs[i] = c
+	}
+	r.Clients = cs
+	return r
 }
 
 func contains(xs []string, x string) bool {
@@ -168,13 +225,13 @@ func contains(xs []string, x string) bool {
 	return false
 }
 
-func buildView(l *Loaded, allowed map[string]bool) *Loaded {
+func buildView(l *Loaded, allowed map[string]bool, links []store.WorkspaceLink) *Loaded {
 	visible := func(repo string) bool { return allowed[repo] }
 	src := l.Result
 	res := &pipeline.WorkspaceResult{Sources: map[string]map[string][]byte{}}
 	for _, r := range src.Repos {
 		if visible(r.Repo.Name) {
-			res.Repos = append(res.Repos, r)
+			res.Repos = append(res.Repos, withLinks(r, links))
 			res.Sources[r.Repo.Name] = src.Sources[r.Repo.Name]
 		}
 	}
@@ -211,7 +268,10 @@ func buildView(l *Loaded, allowed map[string]bool) *Loaded {
 		}()
 		f()
 	}
-	step("grafo", func() { res.Topology = graph.Build(res.Repos) })
+	step("grafo", func() {
+		graph.SuggestTargets(res.Repos)
+		res.Topology = graph.Build(res.Repos)
+	})
 	step("flujos", func() { res.Flows = flows.BuildWithSources(res.Repos, res.Topology, res.Sources) })
 	step("casos de uso", func() { res.UseCases = flows.UseCases(res.Repos, res.Topology, res.Flows) })
 	step("salud", func() {

@@ -80,3 +80,18 @@
   .gv-aside-body > .gv-wide { grid-column: 1 / -1; }
   .gv-aside-body > .gv-sep { display: none; }
 }
+
+/* Package clients (topology inspector): declared connections. */
+.gv-client { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.gv-client-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.gv-client-head code { font-weight: 600; }
+.gv-client-why { margin: 0; font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
+.gv-client-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.gv-client-row select { height: 32px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); font: inherit; font-size: 13px; min-width: 0; flex: 1; }
+.gv-client-sug { display: flex; flex-direction: column; gap: 6px; font-size: 13px; padding: 8px 10px; border-radius: var(--radius); background: var(--surface-2); overflow-wrap: anywhere; }
+.gv-client-err { color: var(--danger); font-size: 12.5px; }
+.gv-seg { display: inline-flex; padding: 2px; border-radius: var(--radius); background: var(--surface-2); gap: 2px; }
+.gv-seg button { height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; font: inherit; font-size: 13px; color: var(--text-2); cursor: pointer; }
+.gv-seg button[aria-pressed='true'] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(14, 17, 22, 0.08); }
+.gv-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gv-pending { border: 0; background: none; padding: 0; font: inherit; font-size: 12.5px; color: var(--warn); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }

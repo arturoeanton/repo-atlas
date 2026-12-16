@@ -74,8 +74,11 @@ export const useWorkspace = (slug: string) => useQuery({
 const wsQuery = <R>(slug: string, rid: number | undefined, part: string) =>
   ({ queryKey: ['ws', slug, rid, part], queryFn: () => api<R>(`${ws(slug)}/${part}`), enabled: rid !== undefined, staleTime: 5 * 60_000 })
 // Older results may carry null instead of [] (a single repo has no edges).
-const normalizeTopology = (t: T.Topology): T.Topology => ({ ...t, nodes: t.nodes ?? [], edges: t.edges ?? [] })
+const normalizeTopology = (t: T.Topology): T.Topology => ({ ...t, nodes: t.nodes ?? [], edges: t.edges ?? [], clients: t.clients ?? [] })
 export const useTopology = (slug: string, rid?: number) => useQuery({ ...wsQuery<T.Topology>(slug, rid, 'topology'), select: normalizeTopology })
+/** Declares (to) or removes (to = '') where a package client of a repo sends its calls. */
+export const setClientLink = (slug: string, from: string, client: string, to: string) =>
+  api<{ ok: boolean }>(`${ws(slug)}/links`, { method: 'PUT', body: JSON.stringify({ from, client, to }) })
 export const useFlows = (slug: string, rid?: number) => useQuery(wsQuery<T.FlowSummary[]>(slug, rid, 'flows'))
 export const useFlow = (slug: string, rid: number | undefined, id: string) => useQuery({ ...wsQuery<T.FlowDetail>(slug, rid, `flows/${encodeURIComponent(id)}`), enabled: rid !== undefined && !!id })
 export const useMachines = (slug: string, rid?: number) => useQuery(wsQuery<T.MachineSummary[]>(slug, rid, 'state-machines'))

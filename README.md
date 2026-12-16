@@ -229,6 +229,8 @@ Muestra los endpoints, las llamadas salientes, los flujos y, opcionalmente, los 
 | TypeScript / JS | Next.js (`app/**/route.ts`), Express, NestJS (`@Controller`, `@EventPattern`) | `fetch`, `axios`, clientes gRPC, productores Kafka, Prisma |
 | Protobuf | `service`/`rpc`/`message` (contratos entre repos) | — |
 
+**C# con Roslyn.** En repos .NET, RepoAtlas usa el compilador de C# (`repoatlas-csindex`, en `tools/csindex`; `make csindex`, ya incluido en la imagen Docker) para saber de qué tipo es cada receptor. Solo parsea y resuelve el código: no compila con MSBuild, no restaura NuGet y no ejecuta nada del repo. Una llamada es acceso a base de datos solo si su tipo es un driver u ORM (`IDbConnection`/Dapper, `NpgsqlConnection`, `SqlConnection`, `DbContext`, `IMongoCollection`…), nunca por el nombre de la variable (`_repo`, `_db`). Si el tipo viene de un paquete y no es un driver (por ejemplo, `IRepositoryClient` de una librería que habla con un data gateway), aparece como **cliente de paquete**: el código no dice a qué servicio va, así que RepoAtlas sugiere uno a partir de la configuración (`DataGateway:BaseUri` → el repo `…DataGateway`) y el dueño del workspace lo confirma en el inspector de la topología. La arista queda marcada como «declarada por una persona». Con esa arista, la topología ofrece dos vistas: **Red** (quién llama a quién) y **Datos** (dónde están los datos: servicio → base «vía» el gateway). Sin la herramienta, el análisis de C# sigue con las reglas sintácticas y lo avisa como análisis parcial.
+
 Además detecta:
 - **Configuración**: compose, k8s, `.env.example`, `application.yml` y `appsettings.json`, para saber a qué servicio apunta cada URL.
 - **Dueños**: CODEOWNERS.

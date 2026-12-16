@@ -89,8 +89,8 @@ function RoutedEdgeView(p: EdgeProps<RoutedEdge>) {
 }
 const edgeTypes = { routed: RoutedEdgeView }
 
-export type EdgeLook = 'sync' | 'async' | 'dep' | 'violation'
-export const EDGE_COLORS: Record<EdgeLook, string> = { sync: '#6B7380', async: '#2F5BEA', dep: '#98A2B3', violation: '#B42318' }
+export type EdgeLook = 'sync' | 'async' | 'dep' | 'violation' | 'declared'
+export const EDGE_COLORS: Record<EdgeLook, string> = { sync: '#6B7380', async: '#2F5BEA', dep: '#98A2B3', violation: '#B42318', declared: '#7A5AF8' }
 
 /** Builds a React Flow edge between two laid-out boxes with the mock's look. */
 export function makeEdge(o: {
@@ -102,7 +102,7 @@ export function makeEdge(o: {
   const t = o.boxes.get(o.target)
   const sides = o.sides ?? (s && t ? pickSides(s, t) : { source: Position.Right, target: Position.Left })
   const color = EDGE_COLORS[o.look]
-  const dashed = o.look === 'dep' || o.look === 'violation'
+  const dashed = o.look === 'dep' || o.look === 'violation' || o.look === 'declared'
   const labelStyle: CSSProperties = o.mono
     ? { fontFamily: 'var(--mono)', fontSize: 12, fill: color }
     : { fontFamily: 'var(--font)', fontSize: 13, fill: o.look === 'violation' ? color : '#5B6472' }
@@ -121,7 +121,7 @@ export function makeEdge(o: {
     labelBgPadding: [4, 2],
     labelBgStyle: { fill: '#FFFFFF' },
     ariaLabel: o.ariaLabel,
-    style: { stroke: color, strokeWidth: o.selected ? 3 : 2, strokeDasharray: dashed ? '6 6' : undefined, opacity: o.dimmed ? 0.3 : 1 },
+    style: { stroke: color, strokeWidth: o.selected ? 3 : 2, strokeDasharray: o.look === 'declared' ? '2 5' : dashed ? '6 6' : undefined, opacity: o.dimmed ? 0.3 : 1 },
     markerEnd: { type: MarkerType.ArrowClosed, color, width: 14, height: 14 },
   } as Edge
 }

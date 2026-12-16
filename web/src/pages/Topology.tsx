@@ -11,9 +11,11 @@ import { HighlightLegend, LineLegend } from '../components/graph/parts'
 import { langColor } from '../lib'
 import { drawEnds, layoutTopology, NODE_H, NODE_W } from './topology/layoutTopology'
 import { EdgeInspector, NodeInspector } from './topology/TopologyInspector'
+import { dataView, hasDataView, isClientEdge } from './topology/dataView'
 import { Loading, QueryError } from '../components/Status'
 
 type Selection = { type: 'node' | 'edge'; id: string }
+type Mode = 'red' | 'datos'
 
 /** Default selection: the node with most findings, else the first repo. */
 export function defaultNode(t: Topology): string | undefined {
@@ -30,13 +32,16 @@ function edgeAria(e: GraphEdge, name: (id: string) => string): string {
   return `De ${from} a ${to}${e.protocol ? ` por ${e.protocol}` : ''}`
 }
 
-function TopologyView({ slug, ws, selection, onSelect }: { slug: string; ws: WorkspaceInfo & { result_id: number }; selection?: Selection; onSelect: (s: Selection) => void }) {
+function TopologyView({ slug, ws, selection, onSelect, mode, onMode }: { slug: string; ws: WorkspaceInfo & { result_id: number }; selection?: Selection; onSelect: (s: Selection) => void; mode: Mode; onMode: (m: Mode) => void }) {
   const topo = useTopology(slug, ws.result_id)
   const flows = useFlows(slug, ws.result_id)
   const { highlights, roleOf, setHighlights } = useHighlights()
   const [layout, setLayout] = useState<Layout | null>(null)
   const [layoutErr, setLayoutErr] = useState('')
-  const data = topo.data
+  const canData = !!topo.data && hasDataView(topo.data)
+  const data = useMemo(() => (topo.data && mode === 'datos' && canData ? dataView(topo.data) : topo.data), [topo.data, mode, canData])
+  const clients = topo.data?.clients ?? []
+  const pending = clients.filter((c) => !c.target)
 
   useEffect(() => {
     if (!data) return
@@ -83,13 +88,14 @@ function TopologyView({ slug, ws, selection, onSelect }: { slug: string; ws: Wor
       let label: string | undefined = e.label
       if (e.kind === 'dep') { if (labeledLibs.has(`${source}|${e.label}`)) label = undefined; labeledLibs.add(`${source}|${e.label}`) }
       return makeEdge({
-        id: e.id, source, target, boxes, route: layout?.routes.get(e.id), look: e.kind, label,
+        id: e.id, source, target, boxes, route: layout?.routes.get(e.id), label,
+        look: isClientEdge(e) || (e.confidence === 'declarada' && mode === 'datos') ? 'declared' : e.kind,
         mono: e.kind === 'async' && !!e.topics?.includes(e.label),
         ariaLabel: edgeAria(e, name), selected: e.id === selEdgeId,
         dimmed: hasHL && !(roleOf(e.from) && roleOf(e.to)),
       })
     })
-  }, [data, boxes, layout, byId, roleOf, hasHL, selEdgeId])
+  }, [data, boxes, layout, byId, roleOf, hasHL, selEdgeId, mode])
 
   const selectNode = useCallback((id: string) => onSelect({ type: 'node', id }), [onSelect])
   const selectEdge = useCallback((id: string) => onSelect({ type: 'edge', id }), [onSelect])
@@ -98,8 +104,9 @@ function TopologyView({ slug, ws, selection, onSelect }: { slug: string; ws: Wor
   if (!data) return <Loading label="Cargando topología…" />
   if (!data.nodes.length) return <div className="card empty">El análisis no encontró servicios ni conexiones entre los repos de este workspace.</div>
 
-  const selNode = selNodeId ? byId.get(selNodeId) : undefined
   const selEdge = selEdgeId ? data.edges.find((e) => e.id === selEdgeId) : undefined
+  // An edge of the other view (Red/Datos) is not drawn here: show its node.
+  const selNode = selNodeId ? byId.get(selNodeId) : selEdgeId && !selEdge && lastNode ? byId.get(lastNode) : undefined
   return (
     <div className="gv-split">
       <section className="gv-card" aria-label="Topología entre repos">
@@ -107,12 +114,25 @@ function TopologyView({ slug, ws, selection, onSelect }: { slug: string; ws: Wor
           <div className="gv-card-title">
             <h2>Topología entre repos</h2>
             <span>{hasHL ? `${hlCount} ${hlCount === 1 ? 'nodo resaltado' : 'nodos resaltados'} por el agente` : `${data.nodes.length} nodos · ${data.edges.length} conexiones`}</span>
+            {!hasHL && pending.length > 0 && (
+              <button type="button" className="gv-pending" onClick={() => onSelect({ type: 'node', id: `repo:${pending[0]!.repo}` })}
+                title="Llamadas a un cliente de un paquete cuyo destino el código no muestra">
+                {pending.length === 1 ? `${pending[0]!.repo} llama a ${pending[0]!.type}: ¿a qué servicio va?` : `${pending.length} clientes sin destino declarado`}
+              </button>
+            )}
           </div>
+          {canData && (
+            <div className="gv-seg" role="group" aria-label="Vista">
+              <button type="button" aria-pressed={mode === 'red'} onClick={() => onMode('red')} title="Quién llama a quién">Red</button>
+              <button type="button" aria-pressed={mode === 'datos'} onClick={() => onMode('datos')} title="Dónde están los datos de cada servicio">Datos</button>
+            </div>
+          )}
           {hasHL ? <HighlightLegend onClear={() => setHighlights([])} /> : (
             <div className="gv-legend">
               <LineLegend color={EDGE_COLORS.sync}>Síncrono</LineLegend>
               <LineLegend color={EDGE_COLORS.async}>Asíncrono</LineLegend>
               <LineLegend color={EDGE_COLORS.dep} dashed>Dependencia de código</LineLegend>
+              {data.edges.some((e) => e.confidence === 'declarada') && <LineLegend color={EDGE_COLORS.declared} dashed>Declarada por una persona</LineLegend>}
             </div>
           )}
         </div>
@@ -122,7 +142,8 @@ function TopologyView({ slug, ws, selection, onSelect }: { slug: string; ws: Wor
       </section>
       {selEdge
         ? <EdgeInspector edge={selEdge} nodes={byId} slug={slug} ws={ws} flows={flows.data} onBack={() => onSelect({ type: 'node', id: lastNode ?? selEdge.from })} />
-        : selNode && <NodeInspector node={selNode} slug={slug} ws={ws} flows={flows.data} />}
+        : selNode && <NodeInspector node={selNode} slug={slug} ws={ws} flows={flows.data}
+            clients={clients.filter((c) => selNode.repo && c.repo === selNode.repo)} repos={data.nodes.filter((n) => n.kind === 'repo')} />}
     </div>
   )
 }
@@ -150,9 +171,13 @@ export default function TopologyPage() {
       return n
     }, { replace: !(sp.has('node') || sp.has('edge')) })
   }, [setSp, sp])
+  const mode: Mode = sp.get('vista') === 'datos' ? 'datos' : 'red'
+  const onMode = useCallback((m: Mode) => {
+    setSp((p) => { const n = new URLSearchParams(p); if (m === 'datos') n.set('vista', 'datos'); else n.delete('vista'); return n }, { replace: true })
+  }, [setSp])
   return (
     <WorkspaceLayout title="Mapa de arquitectura" exportView={{ view: 'topology' }} agent={{ view: 'topology', node: selection?.type === 'node' ? selection.id : undefined, onSelectNode: (id) => onSelect({ type: 'node', id }) }}>
-      {(ws) => <TopologyView key={ws.result_id} slug={workspace} ws={ws} selection={selection} onSelect={onSelect} />}
+      {(ws) => <TopologyView key={ws.result_id} slug={workspace} ws={ws} selection={selection} onSelect={onSelect} mode={mode} onMode={onMode} />}
     </WorkspaceLayout>
   )
 }

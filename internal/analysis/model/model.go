@@ -17,6 +17,9 @@ const (
 	ConfHigh   = "alta"
 	ConfMedium = "media"
 	ConfLow    = "baja"
+	// ConfDeclared marks what a person confirmed and the code cannot show
+	// (where a client from a package sends its calls).
+	ConfDeclared = "declarada"
 )
 
 // Severity levels used by findings and alerts.
@@ -305,6 +308,36 @@ type Config struct {
 	ModuleName   string            `json:"module_name,omitempty"`
 }
 
+// ExternalClient is a type from a package that the repo calls for data
+// (C#, resolved by Roslyn): what RepoAtlas used to draw, by the method
+// name alone, as SQL to a database.
+type ExternalClient struct {
+	Type string `json:"type"` // IRepositoryClient
+	// Namespace is where the type comes from when the files that use it
+	// agree on a single package namespace; Package the dependency that
+	// provides it, when one matches.
+	Namespace string     `json:"namespace,omitempty"`
+	Package   string     `json:"package,omitempty"`
+	Methods   []string   `json:"methods"`
+	Calls     int        `json:"calls"`
+	Evidence  []Evidence `json:"evidence"`
+	// Target is the repo it reaches, from a workspace link (never guessed):
+	// confirmed by TargetBy.
+	Target   string `json:"target,omitempty"`
+	TargetBy string `json:"target_by,omitempty"`
+	// Suggest is a candidate target read from the repo's configuration
+	// («DataGateway:BaseUri» → the repo named …DataGateway): shown for a
+	// person to confirm, never drawn by itself.
+	Suggest *ClientSuggestion `json:"suggest,omitempty"`
+}
+
+// ClientSuggestion is a candidate target of an external client.
+type ClientSuggestion struct {
+	Repo     string   `json:"repo"`
+	Key      string   `json:"key"` // the configuration key that names it
+	Evidence Evidence `json:"evidence"`
+}
+
 // Dependency is a declared dependency in a manifest.
 type Dependency struct {
 	Name     string   `json:"name"`
@@ -380,7 +413,11 @@ type RepoResult struct {
 	// DBVia: SQL the repo builds but hands to its own wrapper (a client of a
 	// data gateway, say) instead of a driver. Only the data model reads it:
 	// the repo does not talk to the database itself.
-	DBVia         []Outbound       `json:"db_via,omitempty"`
+	DBVia []Outbound `json:"db_via,omitempty"`
+	// Clients are types from packages (not database drivers) that receive
+	// data-access calls: «IRepositoryClient.QueryAsync(…)». The code does
+	// not say where they go; a workspace link (declared by a person) can.
+	Clients       []ExternalClient `json:"clients,omitempty"`
 	Findings      []Finding        `json:"findings"`
 	Code          CodeMetrics      `json:"code"`
 	Git           GitStats         `json:"git"`

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import type { FlowSummary, GraphEdge, GraphNode, WorkspaceInfo } from '../../api/types'
+import type { FlowSummary, GraphEdge, GraphNode, TopologyClient, WorkspaceInfo } from '../../api/types'
+import { ClientLinks } from './ClientLinks'
 import { EvidenceList, Field, FindingList, FlowLines } from '../../components/graph/parts'
 import { langColor } from '../../lib'
 
@@ -40,7 +41,7 @@ function metaLine(n: GraphNode): string {
   return [base, rest].filter(Boolean).join(' · ') || '—'
 }
 
-export function NodeInspector({ node, slug, ws, flows }: { node: GraphNode; slug: string; ws: WorkspaceInfo; flows?: FlowSummary[] }) {
+export function NodeInspector({ node, slug, ws, flows, clients = [], repos = [] }: { node: GraphNode; slug: string; ws: WorkspaceInfo; flows?: FlowSummary[]; clients?: TopologyClient[]; repos?: GraphNode[] }) {
   const findings = node.findings ?? []
   return (
     <aside className="gv-aside" aria-label={`Detalle de ${node.label}`}>
@@ -62,6 +63,10 @@ export function NodeInspector({ node, slug, ws, flows }: { node: GraphNode; slug
             ? <Field label="Tópicos">{node.topics?.length ? node.topics.map((t, i) => <span key={t}>{i > 0 && ', '}<code>{t}</code></span>) : undefined}</Field>
             : <Field label="Propietario (CODEOWNERS)">{node.owners?.length ? node.owners.join(', ') : undefined}</Field>}
         </div>
+        {clients.length > 0 && <>
+          <div className="gv-sep" />
+          <ClientLinks slug={slug} clients={clients} repos={repos} canEdit={!!ws.can_edit} />
+        </>}
         <div className="gv-sep" />
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <p className="gv-eyebrow">Evidencia</p>
@@ -96,7 +101,9 @@ export function EdgeInspector({ edge, nodes, slug, ws, flows, onBack }: { edge: 
           <Field label="Etiqueta">{edge.label}</Field>
           {!!edge.topics?.length && <Field label="Tópicos">{edge.topics.map((t, i) => <span key={t}>{i > 0 && ', '}<code>{t}</code></span>)}</Field>}
           {!!edge.routes?.length && <Field label="Rutas">{edge.routes.map((r) => <code key={r} style={{ display: 'block' }}>{r}</code>)}</Field>}
-          <Field label="Confianza">{edge.confidence ? edge.confidence[0]!.toUpperCase() + edge.confidence.slice(1) : undefined}</Field>
+          <Field label="Confianza">{edge.confidence === 'declarada'
+            ? 'Declarada por una persona: el código muestra las llamadas al cliente, no a qué servicio van'
+            : edge.confidence ? edge.confidence[0]!.toUpperCase() + edge.confidence.slice(1) : undefined}</Field>
         </div>
         <div className="gv-sep" />
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

@@ -12,3 +12,6 @@ mock
 *.p12
 *.pfx
 .DS_Store
+bin
+tools/csindex/bin
+tools/csindex/obj

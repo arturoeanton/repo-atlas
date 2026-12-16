@@ -57,7 +57,10 @@ func (w *wsCtx) aiWorkspace() *ai.Workspace {
 
 func (s *Server) workspaceInfo(c fiber.Ctx) error {
 	w := wsOf(c)
-	out := fiber.Map{"slug": w.WS.Slug, "name": w.WS.Name, "demo": w.WS.IsDemo}
+	u := user(c)
+	out := fiber.Map{"slug": w.WS.Slug, "name": w.WS.Name, "demo": w.WS.IsDemo,
+		// Declaring connections (links.go) is for the owner.
+		"can_edit": !w.WS.IsDemo && w.WS.OwnerID.Valid && w.WS.OwnerID.Int64 == u.ID}
 	if a, err := s.Store.LatestAnalysis(c.Context(), w.WS.ID); err == nil {
 		out["analysis"] = analysisJSON(a, w.WS.Slug)
 	}

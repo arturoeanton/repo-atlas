@@ -3,7 +3,7 @@ SHELL := /bin/bash
 GOLANGCI ?= $(shell command -v golangci-lint 2>/dev/null || echo $(HOME)/go/bin/golangci-lint)
 export TEST_DATABASE_URL ?= postgres://repoatlas:repoatlas@localhost:5432/repoatlas_test?sslmode=disable
 
-.PHONY: help dev db api worker web seed-demo test test-go test-web e2e lint generate ai-bridge ai-check eval-ai build up down
+.PHONY: csindex help dev db api worker web seed-demo test test-go test-web e2e lint generate ai-bridge ai-check eval-ai build up down
 
 help: ## Lista las tareas
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*## "}{printf "  %-12s %s\n",$$1,$$2}'
@@ -51,10 +51,13 @@ generate: ## Regenera sqlc y los goldens
 	sqlc generate
 	go test ./internal/analysis/pipeline -update
 
-build: ## Binarios en ./bin y bundle web
+build: csindex ## Binarios en ./bin y bundle web
 	go build -o bin/api ./cmd/api
 	go build -o bin/worker ./cmd/worker
 	cd web && npm run build
+
+csindex: ## Analizador de C# (Roslyn, requiere el SDK de .NET) en ./bin/csindex
+	cd tools/csindex && DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet publish -c Release -o ../../bin/csindex --nologo -v quiet
 
 ai-bridge: ## Puente host→docker para agy (Antigravity CLI) en 127.0.0.1:8765
 	go run ./cmd/api ai-bridge
