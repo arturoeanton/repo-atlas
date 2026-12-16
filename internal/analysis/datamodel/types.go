@@ -96,14 +96,17 @@ type Relation struct {
 
 // Query is one database access found in the code.
 type Query struct {
-	ID       string         `json:"id"`
-	Repo     string         `json:"repo"`
-	TableIDs []string       `json:"table_ids"`
-	Access   string         `json:"access"` // read | write
-	Op       string         `json:"op"`     // SELECT | INSERT | UPDATE | DELETE | MERGE | ORM
-	ORM      string         `json:"orm"`    // raw | jpa | ef | gorm | prisma | sqlalchemy | typeorm | django | jdbc
-	SQL      string         `json:"sql"`
-	Function string         `json:"function"`
+	ID       string   `json:"id"`
+	Repo     string   `json:"repo"`
+	TableIDs []string `json:"table_ids"`
+	Access   string   `json:"access"` // read | write
+	Op       string   `json:"op"`     // SELECT | INSERT | UPDATE | DELETE | MERGE | ORM
+	ORM      string   `json:"orm"`    // raw | jpa | ef | gorm | prisma | sqlalchemy | typeorm | django | jdbc
+	SQL      string   `json:"sql"`
+	Function string   `json:"function"`
+	// Via: the repo builds this SQL but hands it to its own wrapper (a data
+	// gateway client) that sends it elsewhere to run.
+	Via      string         `json:"via,omitempty"`
 	Evidence model.Evidence `json:"evidence"`
 	// Explain: what the SQL does in one sentence, read from the statement
 	// itself (no AI), with its risky shapes and whether it is complex.
