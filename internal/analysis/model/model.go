@@ -306,6 +306,24 @@ type Config struct {
 	Infra        []InfraRef        `json:"infra"`
 	Dependencies []Dependency      `json:"dependencies"`
 	ModuleName   string            `json:"module_name,omitempty"`
+	// Used: sections of service-address keys that the code reads (lowercase
+	// section -> where): «DataGateway» read by GetSection("DataGateway").
+	Used map[string]Evidence `json:"used,omitempty"`
+}
+
+// TargetByCode marks a client target read from the code, not declared.
+const TargetByCode = "código"
+
+// ConfigLink is a call to another repo of the workspace read from the code:
+// a setting holds that repo's address («DataGateway:BaseUri =
+// http://localhost:3003», the repo …DataGateway) and the code reads that
+// setting (GetSection("DataGateway")).
+type ConfigLink struct {
+	Repo     string   `json:"repo"`
+	Key      string   `json:"key"`
+	Scheme   string   `json:"scheme,omitempty"` // http | https | grpc | "" (host:port)
+	Evidence Evidence `json:"evidence"`         // the setting
+	Code     Evidence `json:"code"`             // where the code reads it
 }
 
 // ExternalClient is a type from a package that the repo calls for data
@@ -417,7 +435,10 @@ type RepoResult struct {
 	// Clients are types from packages (not database drivers) that receive
 	// data-access calls: «IRepositoryClient.QueryAsync(…)». The code does
 	// not say where they go; a workspace link (declared by a person) can.
-	Clients       []ExternalClient `json:"clients,omitempty"`
+	Clients []ExternalClient `json:"clients,omitempty"`
+	// ConfigLinks are calls to other repos read from settings the code uses
+	// (recomputed with the workspace: graph.SuggestTargets).
+	ConfigLinks   []ConfigLink     `json:"config_links,omitempty"`
 	Findings      []Finding        `json:"findings"`
 	Code          CodeMetrics      `json:"code"`
 	Git           GitStats         `json:"git"`

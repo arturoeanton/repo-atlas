@@ -2,6 +2,7 @@ package inspect
 
 import (
 	"fmt"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/gotypes"
 	"regexp"
 	"sort"
 	"strings"
@@ -33,6 +34,8 @@ type repoCtx struct {
 	lineFn    map[string][]int32      // path -> line -> index in funcs[path] (lazy)
 	out       []Finding
 	seen      map[string]bool
+	src       map[string][]byte
+	gt        *gotypes.Index // Go declarations (lazy): receiver types of calls
 }
 
 func skipPath(p string) bool {
@@ -50,7 +53,7 @@ func skipPath(p string) bool {
 func newRepoCtx(kind string, r *model.RepoResult, src map[string][]byte) *repoCtx {
 	c := &repoCtx{kind: kind, r: r, name: r.Repo.Name, byPath: map[string]*file{}, funcs: map[string][]model.Function{},
 		byID: map[string]model.Function{}, byName: map[string][]model.Function{}, handlerOf: map[string][]model.Entry{},
-		callers: map[string][]string{}, blocks: map[string][]block{}, taints: map[string]map[string]bool{}, seen: map[string]bool{}, lineFn: map[string][]int32{}}
+		callers: map[string][]string{}, blocks: map[string][]block{}, taints: map[string]map[string]bool{}, seen: map[string]bool{}, lineFn: map[string][]int32{}, src: src}
 	paths := make([]string, 0, len(src))
 	for p := range src {
 		paths = append(paths, p)

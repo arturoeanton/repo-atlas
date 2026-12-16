@@ -1,6 +1,8 @@
 package inspect
 
 import (
+	"fmt"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/gotypes"
 	"regexp"
 	"sort"
 	"strings"
@@ -44,6 +46,7 @@ type authSignal struct {
 	pyFile    string   // … defined in this file ("" = any file whose base matches pyModule)
 	pyModule  string
 	useFile   string // file of the Express use (with afterLine)
+	framework string // only entries of this framework (Fiber prefix groups)
 }
 
 // argsAuth tells whether call arguments install authentication: by name
@@ -128,6 +131,7 @@ func (c *repoCtx) authSignals() []authSignal {
 		}
 		out = append(out, s)
 	}
+	out = append(out, c.fiberGroupSignals()...)
 	for _, f := range c.files {
 		if f.Lang == langConf {
 			continue
@@ -221,6 +225,19 @@ func (c *repoCtx) routerAuth(path string, scope, pos, line int, recv string, dep
 		return "", false
 	}
 	calls := c.callsAt(path, 0)
+	// A chained registration, «r.Use(mw).Get("/a", h).Post("/b", h)»: the
+	// router is «r», and a Use in the chain installs its middleware.
+	if i := strings.IndexByte(recv, '('); i >= 0 {
+		head := recv[:i]
+		for _, cl := range calls {
+			if (cl.Name == "Use" || cl.Name == "use") && cl.Callee == head && strings.HasPrefix(recv, cl.Callee+"(") && cl.Line <= line {
+				if ev, ok := c.argsAuth(cl.Args); ok {
+					return ev, true
+				}
+			}
+		}
+		return c.routerAuth(path, scope, pos, line, receiverOf(head), depth+1)
+	}
 	// 1. Use on the same router, same closure scope, before the route.
 	for _, cl := range calls {
 		if (cl.Name == "Use" || cl.Name == "use") && cl.Scope == scope && receiverOf(cl.Callee) == recv && (pos == 0 || cl.Pos < pos) {
@@ -282,6 +299,9 @@ func (c *repoCtx) routerAuth(path string, scope, pos, line int, recv string, dep
 	for _, cl := range c.r.Facts.Calls {
 		if cl.Name != fn.Name || idx >= len(cl.Args) || cl.Func == fn.ID {
 			continue
+		}
+		if fn.Class != "" && f.Lang == langGo && !c.goCallsMethodOf(cl, fn.Class) {
+			continue // h.RegisterRoutes(g) of another handler type
 		}
 		sites++
 		a := cl.Args[idx]
@@ -482,6 +502,9 @@ func (c *repoCtx) signalCovers(s authSignal, e model.Entry, f *file) bool {
 	if s.prefix != "" && !strings.HasPrefix(e.Route, s.prefix) {
 		return false
 	}
+	if s.framework != "" && e.Framework != s.framework {
+		return false
+	}
 	if s.recv != "" {
 		cl, ok := c.regCall(e)
 		if !ok || receiverOf(cl.Callee) != s.recv {
@@ -524,6 +547,8 @@ func (c *repoCtx) authSurface() ([]PublicEntry, []SurfaceItem) {
 	var unauth []SurfaceItem
 	entries := append([]model.Entry{}, c.r.Entries...)
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
+	firstOut := len(c.out)
+	defer func() { c.collapseNoAuth(firstOut, pub) }()
 	for _, e := range entries {
 		if e.Kind != model.EntryHTTP && e.Kind != model.EntryGRPC {
 			continue
@@ -538,6 +563,14 @@ func (c *repoCtx) authSurface() ([]PublicEntry, []SurfaceItem) {
 			continue
 		}
 		unauth = append(unauth, SurfaceItem{Repo: c.name, Trigger: trigger(e), Evidence: ev})
+		fn, hasFn := c.byID[e.HandlerFunc]
+		body := ""
+		if hasFn {
+			body = c.funcText(fn)
+		}
+		if publicByDesign(e, body) {
+			continue // still on the attack surface; not a finding
+		}
 		f := c.byPath[e.Evidence.Path]
 		if f == nil || explicit {
 			continue
@@ -546,7 +579,9 @@ func (c *repoCtx) authSurface() ([]PublicEntry, []SurfaceItem) {
 		if mutatingRe.MatchString(e.Method) {
 			o.sev = me
 		}
-		fn, hasFn := c.byID[e.HandlerFunc]
+		if webhookRouteRe.MatchString(e.Route) {
+			o.title = "Webhook sin verificación de firma visible: " + trigger(e)
+		}
 		if hasFn {
 			o.related = []model.Evidence{{Repo: c.name, Path: fn.Path, Line: fn.Start}}
 		}
@@ -563,6 +598,161 @@ func (c *repoCtx) authSurface() ([]PublicEntry, []SurfaceItem) {
 		}
 	}
 	return pub, unauth
+}
+
+var (
+	// publicSegRe: the code itself groups the route as public.
+	publicSegRe = regexp.MustCompile(`(?i)(?:^|/)(?:public|pub|anon|anonymous|open)(?:/|$)`)
+	// staticRouteRe / staticServeRe: a file server mounted on a wildcard.
+	staticServeRe = regexp.MustCompile(`FileServer|StripPrefix|\.Static\(|express\.static|serveStatic|StaticFiles|send_from_directory|UseStaticFiles|ServeFile|http\.Dir\(|embed\.FS|\.FS\(`)
+	// pageRenderRe: a handler that renders a page or serves a file and does
+	// nothing else of note.
+	pageRenderRe   = regexp.MustCompile(`(?i)\b(?:Render|ExecuteTemplate|render_template|TemplateResponse|res\.render|View\(|ServeFile|SendFile|send_file|sitemap|robots)\b`)
+	dataAccessRe   = regexp.MustCompile(`(?i)\b(?:Query|QueryRow|Exec|Find|Insert|Update|Delete|Save|Create|Select|Where)\w*\(|\.(?:objects|session)\.|\brepo\w*\.|\bdb\.|\bstore\.`)
+	webhookRouteRe = regexp.MustCompile(`(?i)(?:^|/|-|_)(?:webhooks?|hooks?|notifications?|ipn)(?:/|$|-|_)`)
+	// signatureRe: a webhook handler that checks who sent the request.
+	signatureRe = regexp.MustCompile(`(?i)signature|hmac|x-hub-|x-signature|stripe\.Webhook|constructEvent|ValidateSignature|verify\w*(?:webhook|request|payload|sign)|webhook_?secret|shared_?secret`)
+)
+
+var fiberAppRe = regexp.MustCompile(`(\w+)\s*:?=\s*fiber\.New\(`)
+
+// fiberGroupSignals: in Fiber, app.Group("/api/v1", auth) registers auth as
+// a Use on the prefix, so it runs before every route under /api/v1, whatever
+// group object registers it later (v1 := app.Group("/api/v1") included).
+// Only groups of the app itself (the variable fiber.New() returns) count:
+// their prefix is absolute.
+func (c *repoCtx) fiberGroupSignals() []authSignal {
+	var out []authSignal
+	apps := map[string]map[string]bool{} // path -> app variables
+	for _, f := range c.files {
+		if f.Lang == langGo && strings.Contains(f.Code, "gofiber/fiber") {
+			for _, m := range fiberAppRe.FindAllStringSubmatch(f.Code, -1) {
+				if apps[f.Path] == nil {
+					apps[f.Path] = map[string]bool{}
+				}
+				apps[f.Path][m[1]] = true
+			}
+		}
+	}
+	for _, cl := range c.r.Facts.Calls {
+		if cl.Name != "Group" || len(cl.Args) < 2 || cl.Args[0].Kind != "string" || !apps[cl.Path][receiverOf(cl.Callee)] {
+			continue
+		}
+		prefix := strings.Trim(cl.Args[0].Value, `"`+"`")
+		if !strings.HasPrefix(prefix, "/") || prefix == "/" {
+			continue // Group("", auth) applies by registration order: routerAuth handles it
+		}
+		if ev, ok := c.argsAuth(cl.Args[1:]); ok {
+			out = append(out, authSignal{text: c.byPath[cl.Path].codeLine(cl.Line) + " " + ev, lang: langGo, prefix: prefix, framework: "Fiber"})
+		}
+	}
+	return out
+}
+
+// goCallsMethodOf tells whether a Go call site «x.M(…)» reaches the method
+// M of type recv, resolving x's type from the code (go/parser). An
+// unresolved receiver keeps the site.
+func (c *repoCtx) goCallsMethodOf(s model.Call, recv string) bool {
+	if !strings.Contains(s.Callee, ".") {
+		return false
+	}
+	if c.gt == nil {
+		c.gt = gotypes.Build(c.src)
+	}
+	fn := c.byID[s.Func]
+	ts := c.gt.Resolve(s.Path, fn.Name, fn.Class, s.Callee)
+	if len(ts) == 0 {
+		return true
+	}
+	for _, t := range ts {
+		if t.Type == recv {
+			return true
+		}
+	}
+	return false
+}
+
+// collapseNoAuth: when no route of the repo has authentication, the service
+// has none, and that is one finding (listing the routes), not one per route.
+func (c *repoCtx) collapseNoAuth(from int, pub []PublicEntry) {
+	for _, p := range pub {
+		if p.Auth != AuthNone && p.Auth != "" {
+			return // some routes are protected: each unprotected one is news
+		}
+	}
+	var idx []int
+	for i := from; i < len(c.out); i++ {
+		if c.out[i].Rule == "unauthenticated-endpoint" {
+			idx = append(idx, i)
+		}
+	}
+	if len(idx) <= 3 {
+		return
+	}
+	mut := 0
+	first := idx[0]
+	for _, i := range idx {
+		if c.out[i].Severity == me {
+			mut++
+			if c.out[first].Severity != me {
+				first = i
+			}
+		}
+	}
+	keep := c.out[first]
+	keep.Title = fmt.Sprintf("Ninguna ruta del servicio tiene autenticación visible (%d rutas", len(idx))
+	if mut > 0 {
+		keep.Title += fmt.Sprintf(", %d modifican datos", mut)
+	}
+	keep.Title += ")"
+	keep.Entry, keep.Function = "", ""
+	keep.Related = []model.Evidence{}
+	for _, i := range idx {
+		if i != first && len(keep.Related) < 30 {
+			keep.Related = append(keep.Related, c.out[i].Evidence)
+		}
+	}
+	drop := map[int]bool{}
+	for _, i := range idx {
+		drop[i] = true
+	}
+	out := c.out[:from:from]
+	for i := from; i < len(c.out); i++ {
+		switch {
+		case i == first:
+			out = append(out, keep)
+		case !drop[i]:
+			out = append(out, c.out[i])
+		}
+	}
+	c.out = out
+}
+
+// publicByDesign: routes the code makes public on purpose. A GET page the
+// handler renders without touching data (landing, legal, sitemap), a file
+// server, a route the code groups under /public, and a webhook whose handler
+// verifies the sender's signature (that is its authentication).
+func publicByDesign(e model.Entry, body string) bool {
+	if publicSegRe.MatchString(e.Route) {
+		return true
+	}
+	if strings.Contains(e.Route, "*") && staticServeRe.MatchString(e.Evidence.Snippet+" "+body) {
+		return true
+	}
+	if webhookRouteRe.MatchString(e.Route) && signatureRe.MatchString(body) {
+		return true
+	}
+	return e.Method == "GET" && body != "" && pageRenderRe.MatchString(body) && !dataAccessRe.MatchString(body)
+}
+
+// funcText is the source of a function (its lines in the file).
+func (c *repoCtx) funcText(fn model.Function) string {
+	f := c.byPath[fn.Path]
+	if f == nil || fn.Start < 1 || fn.Start > len(f.Lines) {
+		return ""
+	}
+	end := min(max(fn.End, fn.Start), len(f.Lines), fn.Start+400)
+	return strings.Join(f.Lines[fn.Start-1:end], "\n")
 }
 
 func (c *repoCtx) anonymousAnn(e model.Entry) bool {

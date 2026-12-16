@@ -33,6 +33,7 @@ type goCallable struct {
 	params     []string
 	start, end int // byte offsets of the whole function (literal)
 	decl       bool
+	recv       string // receiver type of a method («AccountsHandler»)
 }
 
 type goFileIdx struct {
@@ -80,7 +81,11 @@ func (d *detector) goIdx() *goIndex {
 		ast.Inspect(f, func(n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.FuncDecl:
-				fi.callables = append(fi.callables, goCallable{name: x.Name.Name, params: params(x.Type), start: off(x.Pos()), end: off(x.End()), decl: true})
+				recv := ""
+				if x.Recv != nil && len(x.Recv.List) > 0 {
+					recv = gotypes.BaseType(x.Recv.List[0].Type)
+				}
+				fi.callables = append(fi.callables, goCallable{name: x.Name.Name, params: params(x.Type), start: off(x.Pos()), end: off(x.End()), decl: true, recv: recv})
 			case *ast.AssignStmt:
 				for i, rhs := range x.Rhs {
 					if fl, ok := rhs.(*ast.FuncLit); ok && i < len(x.Lhs) {
@@ -220,9 +225,36 @@ func (x *prefixIndex) goCallSites(p string, cl *goCallable, idx int) []*model.Ca
 		if s.Path == p && s.Pos-1 >= cl.start && s.Pos-1 < cl.end {
 			continue // recursion
 		}
+		if cl.recv != "" && !x.d.callsMethodOf(s, cl.recv) {
+			continue // h.RegisterRoutes(g) of another handler type
+		}
 		out = append(out, s)
 	}
 	return out
+}
+
+// callsMethodOf tells whether a call site «x.M(…)» can call the method M of
+// type recv. Ten handlers with a RegisterRoutes method are ten different
+// functions: the receiver's type, resolved from the code (go/parser), says
+// which one each call reaches. An unresolved receiver keeps the site.
+func (d *detector) callsMethodOf(s *model.Call, recv string) bool {
+	if !strings.Contains(s.Callee, ".") {
+		return false // a bare M(…) cannot call a method
+	}
+	if d.gt == nil {
+		d.gt = gotypes.Build(d.in.Sources)
+	}
+	fn := d.funcs[s.Func]
+	ts := d.gt.Resolve(s.Path, fn.Name, fn.Class, s.Callee)
+	if len(ts) == 0 {
+		return true
+	}
+	for _, t := range ts {
+		if t.Type == recv {
+			return true
+		}
+	}
+	return false
 }
 
 // goParamGroup handles a group whose router and path are both parameters of

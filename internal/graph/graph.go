@@ -381,6 +381,7 @@ func Build(repos []model.RepoResult) Topology {
 	}
 
 	t.Clients = clientEdges(repos, byName, addEdge)
+	configEdges(repos, byName, addEdge)
 
 	for _, k := range order {
 		t.Edges = append(t.Edges, *edges[k])

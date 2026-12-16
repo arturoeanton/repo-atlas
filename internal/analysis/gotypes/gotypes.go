@@ -27,7 +27,81 @@ type Index struct {
 	vars     map[string]map[string]string // dir -> package var -> type
 	locals   map[string]map[string]string // path|func|recv -> name -> type
 	dirNames map[string][]string          // package dir base -> dirs
+	msigs    map[string]map[string]string // type -> method -> signature
+	isigs    map[string]map[string]string // interface -> method -> signature
 }
+
+// signature renders a method's parameter and result types without package
+// qualifiers («(Context,string,TenantStatus)(error)»): what decides whether
+// a type's method satisfies an interface's.
+func signature(ft *ast.FuncType) string {
+	list := func(fl *ast.FieldList) string {
+		if fl == nil {
+			return "()"
+		}
+		var b strings.Builder
+		b.WriteByte('(')
+		first := true
+		for _, f := range fl.List {
+			n := max(len(f.Names), 1)
+			for i := 0; i < n; i++ {
+				if !first {
+					b.WriteByte(',')
+				}
+				first = false
+				b.WriteString(typeString(f.Type))
+			}
+		}
+		b.WriteByte(')')
+		return b.String()
+	}
+	if ft == nil {
+		return ""
+	}
+	return list(ft.Params) + list(ft.Results)
+}
+
+func typeString(e ast.Expr) string {
+	switch t := e.(type) {
+	case *ast.Ident:
+		return t.Name
+	case *ast.SelectorExpr:
+		return t.Sel.Name
+	case *ast.StarExpr:
+		return "*" + typeString(t.X)
+	case *ast.ArrayType:
+		if t.Len == nil {
+			return "[]" + typeString(t.Elt)
+		}
+		return "[n]" + typeString(t.Elt)
+	case *ast.MapType:
+		return "map[" + typeString(t.Key) + "]" + typeString(t.Value)
+	case *ast.Ellipsis:
+		return "..." + typeString(t.Elt)
+	case *ast.ChanType:
+		return "chan " + typeString(t.Value)
+	case *ast.FuncType:
+		return "func" + signature(t)
+	case *ast.InterfaceType:
+		return "interface{}"
+	case *ast.StructType:
+		return "struct{}"
+	case *ast.IndexExpr:
+		return typeString(t.X) + "[" + typeString(t.Index) + "]"
+	case *ast.IndexListExpr:
+		parts := make([]string, len(t.Indices))
+		for i, x := range t.Indices {
+			parts[i] = typeString(x)
+		}
+		return typeString(t.X) + "[" + strings.Join(parts, ",") + "]"
+	case *ast.ParenExpr:
+		return typeString(t.X)
+	}
+	return "?"
+}
+
+// BaseType is the named type of a type expression (*pkg.T[X] → T).
+func BaseType(e ast.Expr) string { return baseType(e) }
 
 func baseType(e ast.Expr) string {
 	switch t := e.(type) {
@@ -66,6 +140,7 @@ func Build(src map[string][]byte) *Index {
 	g := &Index{
 		structs: map[string]map[string]string{}, ifaces: map[string][]string{}, methods: map[string]map[string]bool{},
 		typeDir: map[string]string{}, vars: map[string]map[string]string{}, locals: map[string]map[string]string{}, dirNames: map[string][]string{},
+		msigs: map[string]map[string]string{}, isigs: map[string]map[string]string{},
 	}
 	paths := make([]string, 0, len(src))
 	for p := range src {
@@ -108,12 +183,19 @@ func Build(src map[string][]byte) *Index {
 							g.structs[s.Name.Name] = fields
 						case *ast.InterfaceType:
 							var ms []string
+							sigs := map[string]string{}
 							for _, m := range t.Methods.List {
 								for _, n := range m.Names {
 									ms = append(ms, n.Name)
+									if ft, ok := m.Type.(*ast.FuncType); ok {
+										sigs[n.Name] = signature(ft)
+									}
 								}
 							}
 							g.ifaces[s.Name.Name] = ms
+							if s.TypeParams == nil { // Repo[T]: T is not compared textually
+								g.isigs[s.Name.Name] = sigs
+							}
 						}
 					case *ast.ValueSpec:
 						if d.Tok != token.VAR {
@@ -145,6 +227,10 @@ func Build(src map[string][]byte) *Index {
 						g.methods[recv] = map[string]bool{}
 					}
 					g.methods[recv][d.Name.Name] = true
+					if g.msigs[recv] == nil {
+						g.msigs[recv] = map[string]string{}
+					}
+					g.msigs[recv][d.Name.Name] = signature(d.Type)
 				}
 				if d.Type.Params != nil {
 					for _, fl := range d.Type.Params.List {
@@ -283,9 +369,17 @@ func (g *Index) implementers(iface string, ms []string) []string {
 		if strings.Contains(l, "mock") || strings.Contains(l, "fake") || strings.Contains(l, "stub") {
 			continue
 		}
+		// A type implements the interface when it has every method with the
+		// same signature (Go's rule). Names alone made AppointmentRepo an
+		// «implementation» of a TenantStatusStore because both have an
+		// UpdateStatus method, with different parameters.
 		ok := true
 		for _, m := range ms {
 			if !have[m] {
+				ok = false
+				break
+			}
+			if want, got := g.isigs[iface][m], g.msigs[t][m]; want != "" && got != "" && want != got {
 				ok = false
 				break
 			}

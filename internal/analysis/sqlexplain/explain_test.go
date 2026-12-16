@@ -66,3 +66,27 @@ func TestIdentifiers(t *testing.T) {
 		t.Error("string literals are not identifiers")
 	}
 }
+
+// DISTINCT ON (PostgreSQL) once emptied the select list (its ON was read as
+// a join condition) and the explainer panicked, which took the data model of
+// the whole repo down with it.
+func TestDistinctOn(t *testing.T) {
+	cases := map[string]string{
+		`SELECT DISTINCT ON (c.user_id) c.user_id, m.body FROM conversations c JOIN messages m ON m.conversation_id = c.id WHERE c.bot_id = $1 ORDER BY c.user_id, m.created_at DESC`: "Lee user_id y messages.body de conversations junto con messages, una sola fila por cada user_id (la primera según el orden) cuando bot_id es el parámetro $1",
+		`SELECT DISTINCT ON (user_id) * FROM messages ORDER BY user_id, created_at DESC`:                                                                                              "Lee todas las columnas de messages, una sola fila por cada user_id",
+		`select distinct on(chat_id, kind) chat_id, kind, payload from events order by chat_id, kind, ts desc`:                                                                        "una sola fila por cada chat_id y kind",
+	}
+	for sql, want := range cases {
+		e := Explain(sql, Options{})
+		if !strings.Contains(e.Sentence, want) {
+			t.Errorf("%s\n got %q\nwant %q", sql, e.Sentence, want)
+		}
+	}
+}
+
+// Whatever the statement, Explain never panics.
+func TestExplainNeverPanics(t *testing.T) {
+	for _, sql := range []string{`SELECT DISTINCT ON`, `SELECT DISTINCT FROM t`, `SELECT FROM users ORDER BY`, `SELECT a FROM b ORDER BY ,`, `SELECT DISTINCT ON ( FROM x`} {
+		_ = Explain(sql, Options{})
+	}
+}

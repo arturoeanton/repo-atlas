@@ -1,22 +1,21 @@
 package graph
 
 import (
-	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/arturoeanton/repo-atlas/internal/analysis/config"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/model"
 )
 
 // Client is an external client of a repo, as the topology shows it: a type
-// from a package that receives the repo's data calls. It becomes an edge only
-// when a person confirms where it goes (Target).
+// from a package that receives the repo's data calls. It becomes an edge when
+// its Target is known: read from the code (a setting the code uses) or
+// declared by a person.
 type Client struct {
 	Repo string `json:"repo"`
 	model.ExternalClient
 }
-
-var urlValueRe = regexp.MustCompile(`^(?i)(https?|grpcs?)://\S+$|^[A-Za-z0-9.-]+:\d{2,5}$`)
 
 // nameWords splits a repo or config name into lowercased words:
 // «Siigo.Microservice.DataGateway» → siigo, microservice, datagateway.
@@ -26,17 +25,20 @@ func nameWords(s string) []string {
 	})
 }
 
-// SuggestTargets fills Clients[].Suggest: a configuration key whose value is
-// a service address and whose first section names exactly one other repo
+// SuggestTargets resolves where each repo's settings point. A key whose value
+// is a service address and whose first section names exactly one other repo
 // of the workspace («DataGateway:BaseUri = http://…» and a repo named
-// «Siigo.Microservice.DataGateway»). It is a suggestion: the edge exists
-// only when a person confirms it.
+// «Siigo.Microservice.DataGateway») is:
+//   - a ConfigLink when the repo's code reads that section
+//     (GetSection("DataGateway"), DataGatewayOptions…): an edge with
+//     confidence «media», and the target of its package clients;
+//   - otherwise only a suggestion on the clients, for a person to confirm.
+//
+// Clients with a declared target keep it.
 func SuggestTargets(repos []model.RepoResult) {
 	for i := range repos {
 		r := &repos[i]
-		if len(r.Clients) == 0 {
-			continue
-		}
+		r.ConfigLinks = nil
 		var keys []string
 		for k := range r.Config.Env {
 			keys = append(keys, k)
@@ -44,21 +46,18 @@ func SuggestTargets(repos []model.RepoResult) {
 		sort.Strings(keys)
 		var sug *model.ClientSuggestion
 		ambiguous := false
+		linked := map[string]bool{}
 		for _, k := range keys {
 			v := strings.Trim(strings.TrimSpace(r.Config.Env[k]), `"'`)
-			if !urlValueRe.MatchString(v) {
+			if !config.IsServiceAddress(v) {
 				continue
 			}
-			section := k
-			for _, sep := range []string{":", "__"} {
-				if i := strings.Index(section, sep); i > 0 {
-					section = section[:i]
-				}
-			}
+			section := config.Section(k)
 			sw := strings.Join(nameWords(section), "")
 			if len(sw) < 4 {
 				continue
 			}
+			target := ""
 			for _, o := range repos {
 				if o.Repo.Name == r.Repo.Name {
 					continue
@@ -70,29 +69,79 @@ func SuggestTargets(repos []model.RepoResult) {
 				if !contains(words, sw) {
 					continue
 				}
-				if sug != nil && sug.Repo != o.Repo.Name {
-					ambiguous = true
+				if target != "" && target != o.Repo.Name {
+					target = "\x00" // the section names several repos
+					break
 				}
-				if sug == nil {
-					sug = &model.ClientSuggestion{Repo: o.Repo.Name, Key: k, Evidence: model.Evidence{Repo: r.Repo.Name, Path: r.Config.EnvSource[k], Snippet: k + " = " + v}}
+				target = o.Repo.Name
+			}
+			if target == "" || target == "\x00" {
+				continue
+			}
+			ev := model.Evidence{Repo: r.Repo.Name, Path: r.Config.EnvSource[k], Snippet: k + " = " + v}
+			if code, ok := r.Config.Used[strings.ToLower(section)]; ok {
+				if !linked[target] {
+					linked[target] = true
+					scheme := ""
+					if j := strings.Index(v, "://"); j > 0 {
+						scheme = strings.ToLower(v[:j])
+					}
+					r.ConfigLinks = append(r.ConfigLinks, model.ConfigLink{Repo: target, Key: k, Scheme: scheme, Evidence: ev, Code: code})
 				}
+				continue
+			}
+			if sug != nil && sug.Repo != target {
+				ambiguous = true
+			}
+			if sug == nil {
+				sug = &model.ClientSuggestion{Repo: target, Key: k, Evidence: ev}
 			}
 		}
-		if sug == nil || ambiguous {
+		if len(r.Clients) == 0 {
 			continue
 		}
 		cs := append([]model.ExternalClient(nil), r.Clients...)
 		for j := range cs {
-			if cs[j].Target == "" {
+			switch {
+			case cs[j].Target != "" && cs[j].TargetBy != model.TargetByCode:
+				// declared by a person
+			case len(r.ConfigLinks) == 1:
+				cs[j].Target, cs[j].TargetBy, cs[j].Suggest = r.ConfigLinks[0].Repo, model.TargetByCode, nil
+			case sug != nil && !ambiguous && len(r.ConfigLinks) == 0:
 				s := *sug
-				cs[j].Suggest = &s
+				cs[j].Target, cs[j].TargetBy, cs[j].Suggest = "", "", &s
 			}
 		}
 		r.Clients = cs
 	}
 }
 
-// clientEdges adds one edge per confirmed client target.
+// configEdges adds the ConfigLinks no client edge already draws: a service
+// that calls another through a setting the code reads.
+func configEdges(repos []model.RepoResult, byName map[string]*model.RepoResult, add func(from, to, kind, proto, label, conf string, ev model.Evidence) *Edge) {
+	for _, r := range repos {
+		for _, l := range r.ConfigLinks {
+			if byName[l.Repo] == nil || l.Repo == r.Repo.Name {
+				continue
+			}
+			viaClient := false
+			for _, c := range r.Clients {
+				viaClient = viaClient || c.Target == l.Repo
+			}
+			if viaClient {
+				continue
+			}
+			proto := "HTTP"
+			if strings.HasPrefix(l.Scheme, "grpc") {
+				proto = "gRPC"
+			}
+			add(RepoNodeID(r.Repo.Name), RepoNodeID(l.Repo), EdgeSync, proto, l.Key, model.ConfMedium, l.Evidence)
+			add(RepoNodeID(r.Repo.Name), RepoNodeID(l.Repo), EdgeSync, proto, l.Key, model.ConfMedium, l.Code)
+		}
+	}
+}
+
+// clientEdges adds one edge per client target (declared, or read from code).
 func clientEdges(repos []model.RepoResult, byName map[string]*model.RepoResult, add func(from, to, kind, proto, label, conf string, ev model.Evidence) *Edge) []Client {
 	var out []Client
 	for _, r := range repos {
@@ -101,9 +150,20 @@ func clientEdges(repos []model.RepoResult, byName map[string]*model.RepoResult, 
 			if c.Target == "" || c.Target == r.Repo.Name || byName[c.Target] == nil {
 				continue
 			}
+			conf := model.ConfDeclared
+			evs := c.Evidence
+			if c.TargetBy == model.TargetByCode {
+				// Read from the code: the setting and where the code reads it.
+				conf = model.ConfMedium
+				for _, l := range r.ConfigLinks {
+					if l.Repo == c.Target {
+						evs = append([]model.Evidence{l.Evidence, l.Code}, evs...)
+					}
+				}
+			}
 			var e *Edge
-			for _, ev := range c.Evidence {
-				e = add(RepoNodeID(r.Repo.Name), RepoNodeID(c.Target), EdgeSync, "cliente", c.Type, model.ConfDeclared, ev)
+			for _, ev := range evs {
+				e = add(RepoNodeID(r.Repo.Name), RepoNodeID(c.Target), EdgeSync, "cliente", c.Type, conf, ev)
 			}
 			if e != nil && !strings.Contains(e.Label, c.Type) {
 				e.Label += ", " + c.Type

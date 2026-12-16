@@ -420,7 +420,10 @@ func Run(ctx context.Context, inputs []RepoInput, opts Options, progress Progres
 	notes = nil
 	guard(&notes, "flujos", func() { ws.Flows = flows.BuildWithSources(ws.Repos, ws.Topology, ws.Sources) })
 	guard(&notes, "casos de uso", func() { ws.UseCases = flows.UseCases(ws.Repos, ws.Topology, ws.Flows) })
-	guard(&notes, "modelo de datos", func() { ws.DataModel = datamodel.Build(ws.Repos, ws.Sources, ws.Topology) })
+	guard(&notes, "modelo de datos", func() {
+		ws.DataModel = datamodel.Build(ws.Repos, ws.Sources, ws.Topology)
+		notes = append(notes, ws.DataModel.Notes...)
+	})
 	ws.degrade("flows", notes...)
 	progress("flows", 100, "")
 	// Fan-in/out and health need the graph.

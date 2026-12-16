@@ -59,7 +59,7 @@ export interface Flow {
   id: string; name: string; detected_name: string; entry_id: string; kind: string; trigger: string; repos: string[]; infra: string[]
   participants: Participant[]; steps: FlowStep[]; functions: Record<string, string[]>; confidence: string; critical: boolean
   method?: string; route?: string; repo?: string; framework?: string; handler?: string; group?: string; file?: string
-  cross_repo?: boolean; internal?: boolean; external?: string[]
+  cross_repo?: boolean; internal?: boolean; external?: string[]; truncated?: boolean
 }
 export interface FlowSummary {
   id: string; name: string; detected_name: string; ai_named: boolean; trigger: string; kind: string; repos: string[]; steps: number; critical: boolean; confidence: string

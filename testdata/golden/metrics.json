@@ -1,7 +1,7 @@
 [
-  "api-gateway lang=Go loc=240 cc=2.3 dup=0 cov=— fan=1/4 health=80",
-  "billing-service lang=C# loc=164 cc=1.4 dup=0 cov=— fan=2/2 health=76",
-  "invoices-core lang=Java loc=246 cc=1.7 dup=0 cov=— fan=1/3 health=72",
+  "api-gateway lang=Go loc=240 cc=2.3 dup=0 cov=— fan=1/4 health=87",
+  "billing-service lang=C# loc=164 cc=1.4 dup=0 cov=— fan=2/2 health=94",
+  "invoices-core lang=Java loc=246 cc=1.7 dup=0 cov=— fan=1/3 health=79",
   "ml-scoring lang=Python loc=66 cc=1.8 dup=0 cov=— fan=1/1 health=100",
   "platform-monorepo lang=TS · Go loc=80 cc=1.3 dup=0 cov=— fan=0/0 health=92",
   "shared-contracts lang=Protobuf loc=0 cc=— dup=— cov=— fan=3/0 health=92",

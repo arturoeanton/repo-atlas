@@ -26,6 +26,8 @@ type DataModel struct {
 	Coverage *Coverage `json:"coverage,omitempty"`
 	// AI summarizes the items added by an AI completion (absent without one).
 	AI *AISummary `json:"ai,omitempty"`
+	// Notes are the repos whose extraction failed: the model has the rest.
+	Notes []string `json:"-"`
 }
 
 // Database summarizes one database kind of the workspace.

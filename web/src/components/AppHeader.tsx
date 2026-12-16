@@ -7,7 +7,7 @@ import { initials, safeHttpUrl } from '../lib'
 import { Icon } from './Icon'
 import { useOpenAISettings } from './ai/AISettings'
 
-/** Global header: brand, main nav (Repositorios · Mapas · Métricas), search and account. */
+/** Global header: brand, main nav (Repositorios · Mapas), search and account. */
 export function AppHeader({ workspace }: { workspace?: string }) {
   const me = useMe()
   const nav = useNavigate()
@@ -27,8 +27,7 @@ export function AppHeader({ workspace }: { workspace?: string }) {
       <nav aria-label="Principal" className="main-nav">
         <NavLink to="/repos" end>Repositorios</NavLink>
         <NavLink to={`/w/${ws}/theory`} className={({ isActive }) => (isActive ? 'active' : '')}
-          aria-current={location.pathname.startsWith('/w/') && !location.pathname.endsWith('/metrics') || location.pathname.startsWith('/r/') ? 'page' : undefined}>Mapas</NavLink>
-        <NavLink to={`/w/${ws}/metrics`}>Métricas</NavLink>
+          aria-current={location.pathname.startsWith('/w/') || location.pathname.startsWith('/r/') ? 'page' : undefined}>Mapas</NavLink>
       </nav>
       <div style={{ flex: '1 1 40px' }} />
       <form role="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/repos?q=${encodeURIComponent(q.trim())}`) }}>

@@ -105,6 +105,17 @@ type colAcc struct {
 	fromSQL           bool
 }
 
+// safeRepo extracts one repo: an odd file that trips the extractor loses
+// that repo's tables, never the whole workspace's.
+func safeRepo(r model.RepoResult, src map[string][]byte) (rd RepoData, err string) {
+	defer func() {
+		if p := recover(); p != nil {
+			rd, err = RepoData{Repo: r.Repo.Name}, fmt.Sprintf("modelo de datos: error interno (%v); faltan sus tablas", p)
+		}
+	}()
+	return Repo(r, src), ""
+}
+
 // Build merges the per-repo extraction into the workspace data model.
 func Build(repos []model.RepoResult, sources map[string]map[string][]byte, topo graph.Topology) DataModel {
 	tables := map[string]*tableAcc{}
@@ -122,8 +133,12 @@ func Build(repos []model.RepoResult, sources map[string]map[string][]byte, topo 
 	kinds := map[string]string{}
 	kidx := map[string]kindIndex{}
 	var datas []RepoData
+	var notes []string
 	for _, r := range repos {
-		rd := Repo(r, sources[r.Repo.Name])
+		rd, err := safeRepo(r, sources[r.Repo.Name])
+		if err != "" {
+			notes = append(notes, r.Repo.Name+": "+err)
+		}
 		datas = append(datas, rd)
 		kinds[r.Repo.Name] = repoDBKind(r, rd, topo)
 		kidx[r.Repo.Name] = newKindIndex(r.Facts.Imports)
@@ -398,6 +413,7 @@ func Build(repos []model.RepoResult, sources map[string]map[string][]byte, topo 
 	}
 	dm.Coverage = coverage(names, sources, &dm)
 	dm.Normalize()
+	dm.Notes = notes
 	return dm
 }
 
