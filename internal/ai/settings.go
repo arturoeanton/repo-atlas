@@ -11,7 +11,7 @@ import (
 )
 
 // ProviderNames are the providers RepoAtlas knows, in the default priority.
-var ProviderNames = []string{"agy", "lmstudio", "anthropic"}
+var ProviderNames = []string{"agy", "lmstudio", "ollama", "codex", "anthropic"}
 
 // AgyEfforts are the reasoning levels agy accepts.
 var AgyEfforts = []string{"low", "medium", "high"}
@@ -31,6 +31,16 @@ type Settings struct {
 	LMStudioURL    string   `json:"lmstudio_url"`
 	LMStudioModel  string   `json:"lmstudio_model"`
 	AnthropicModel string   `json:"anthropic_model"`
+	OllamaURL      string   `json:"ollama_url"`
+	OllamaModel    string   `json:"ollama_model"`
+	CodexModel     string   `json:"codex_model"`
+}
+
+// Keys are the secrets the UI can set: they travel apart from Settings and
+// are stored sealed. Empty means "keep the one in force".
+type Keys struct {
+	Anthropic string
+	Ollama    string
 }
 
 // modelName is a model id as the providers print them ("gemini-4-neon-high",
@@ -50,7 +60,7 @@ func (s Settings) Validate() error {
 		}
 		seen[p] = true
 	}
-	for _, m := range [][2]string{{"agy", s.AgyModel}, {"LM Studio", s.LMStudioModel}, {"Anthropic", s.AnthropicModel}} {
+	for _, m := range [][2]string{{"agy", s.AgyModel}, {"LM Studio", s.LMStudioModel}, {"Anthropic", s.AnthropicModel}, {"Ollama", s.OllamaModel}, {"ChatGPT", s.CodexModel}} {
 		if m[1] != "" && !modelName.MatchString(m[1]) {
 			return fmt.Errorf("nombre de modelo inválido para %s", m[0])
 		}
@@ -64,6 +74,11 @@ func (s Settings) Validate() error {
 	if s.LMStudioURL != "" {
 		if err := checkServerURL(s.LMStudioURL); err != nil {
 			return fmt.Errorf("URL de LM Studio: %w", err)
+		}
+	}
+	if s.OllamaURL != "" {
+		if err := checkServerURL(s.OllamaURL); err != nil {
+			return fmt.Errorf("URL de Ollama: %w", err)
 		}
 	}
 	return nil
@@ -92,7 +107,8 @@ func checkServerURL(raw string) error {
 // before anyone saves).
 func SettingsFrom(c Config) Settings {
 	s := Settings{AgyModel: c.AgyModel, AgyEffort: c.AgyEffort, AgyTimeoutSec: int(c.AgyTimeout / time.Second),
-		LMStudioURL: c.LMStudioURL, LMStudioModel: c.LMStudioModel, AnthropicModel: c.AnthropicModel, Order: []string{}}
+		LMStudioURL: c.LMStudioURL, LMStudioModel: c.LMStudioModel, AnthropicModel: c.AnthropicModel,
+		OllamaURL: c.OllamaURL, OllamaModel: c.OllamaModel, CodexModel: c.CodexModel, Order: []string{}}
 	switch c.Provider {
 	case "none":
 	case "", "auto":
@@ -103,9 +119,9 @@ func SettingsFrom(c Config) Settings {
 	return s
 }
 
-// Apply returns base with the settings on top. key replaces the Anthropic
-// key when not empty.
-func (s Settings) Apply(base Config, key string) Config {
+// Apply returns base with the settings on top. Non-empty keys replace the
+// ones in base.
+func (s Settings) Apply(base Config, keys Keys) Config {
 	c := base
 	c.Order = slices.Clone(s.Order)
 	c.Provider = "auto"
@@ -123,8 +139,15 @@ func (s Settings) Apply(base Config, key string) Config {
 	if s.AnthropicModel != "" {
 		c.AnthropicModel = s.AnthropicModel
 	}
-	if key != "" {
-		c.AnthropicKey = key
+	if keys.Anthropic != "" {
+		c.AnthropicKey = keys.Anthropic
+	}
+	if s.OllamaURL != "" {
+		c.OllamaURL = s.OllamaURL
+	}
+	c.OllamaModel, c.CodexModel = s.OllamaModel, s.CodexModel
+	if keys.Ollama != "" {
+		c.OllamaKey = keys.Ollama
 	}
 	return c
 }
@@ -137,6 +160,10 @@ func ProviderFor(name string, c Config) (Provider, error) {
 		return NewAgy(c), nil
 	case "lmstudio":
 		return NewLMStudio(c), nil
+	case "ollama":
+		return NewOllama(c), nil
+	case "codex":
+		return NewCodex(c), nil
 	case "anthropic":
 		return NewAnthropic(c), nil
 	}

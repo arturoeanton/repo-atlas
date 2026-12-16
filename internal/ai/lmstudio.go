@@ -8,19 +8,24 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 )
 
-// LMStudio talks to LM Studio's OpenAI-compatible server (default
-// http://localhost:1234). It uses native tool calling and falls back to the
-// JSON protocol when the loaded model ignores tools.
+// LMStudio talks to an OpenAI-compatible chat server: LM Studio (default
+// http://localhost:1234) or Ollama (local http://localhost:11434, or Ollama
+// Cloud at https://ollama.com with an API key). It uses native tool calling
+// and falls back to the JSON protocol when the model ignores tools.
 type LMStudio struct {
+	kind       string // lmstudio | ollama
 	url, model string
+	key        string // Bearer token (Ollama Cloud); never logged
 	http       *http.Client
 	mu         sync.Mutex
 	resolved   string
+	keyOK      time.Time // Ollama Cloud: the key answered a request until then
 }
 
 // NewLMStudio configures the LM Studio provider.
@@ -29,10 +34,41 @@ func NewLMStudio(c Config) *LMStudio {
 	if u == "" {
 		u = "http://localhost:1234"
 	}
-	return &LMStudio{url: strings.TrimRight(u, "/"), model: c.LMStudioModel, http: &http.Client{Timeout: 5 * time.Minute}}
+	return &LMStudio{kind: "lmstudio", url: strings.TrimRight(u, "/"), model: c.LMStudioModel, http: &http.Client{Timeout: 5 * time.Minute}}
 }
 
-func (l *LMStudio) Name() string { return "lmstudio" }
+// OllamaCloudURL is Ollama's hosted API.
+const OllamaCloudURL = "https://ollama.com"
+
+// NewOllama configures the Ollama provider: Ollama Cloud when there is a key
+// and no URL, the local server otherwise.
+func NewOllama(c Config) *LMStudio {
+	u := c.OllamaURL
+	if u == "" {
+		u = "http://localhost:11434"
+		if c.OllamaKey != "" {
+			u = OllamaCloudURL
+		}
+	}
+	return &LMStudio{kind: "ollama", url: strings.TrimRight(u, "/"), model: c.OllamaModel, key: c.OllamaKey, http: &http.Client{Timeout: 5 * time.Minute}}
+}
+
+// IsOllamaCloud tells whether a base URL is Ollama's hosted API.
+func IsOllamaCloud(u string) bool {
+	return strings.HasPrefix(strings.TrimRight(u, "/"), OllamaCloudURL) || strings.HasPrefix(u, "https://www.ollama.com")
+}
+
+func (l *LMStudio) label() string {
+	if l.kind == "ollama" {
+		if IsOllamaCloud(l.url) {
+			return "Ollama Cloud"
+		}
+		return "Ollama"
+	}
+	return "LM Studio"
+}
+
+func (l *LMStudio) Name() string { return l.kind }
 func (l *LMStudio) Model() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -43,6 +79,8 @@ func (l *LMStudio) Model() string {
 }
 
 // Check finds a usable model: LMSTUDIO_MODEL, or the first loaded LLM.
+// On Ollama Cloud the model list is public, so a one-token request proves
+// the key (remembered for 10 minutes).
 func (l *LMStudio) Check(ctx context.Context) error {
 	m, err := l.pickModel(ctx)
 	if err != nil {
@@ -50,11 +88,24 @@ func (l *LMStudio) Check(ctx context.Context) error {
 	}
 	l.mu.Lock()
 	l.resolved = m
+	fresh := time.Now().Before(l.keyOK)
+	l.mu.Unlock()
+	if l.kind != "ollama" || !IsOllamaCloud(l.url) || fresh {
+		return nil
+	}
+	if _, err := l.complete(ctx, map[string]any{"messages": []oaiMsg{{Role: "user", Content: "OK"}}, "max_tokens": 1}); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	l.keyOK = time.Now().Add(10 * time.Minute)
 	l.mu.Unlock()
 	return nil
 }
 
 func (l *LMStudio) pickModel(ctx context.Context) (string, error) {
+	if l.kind == "ollama" {
+		return l.pickOllama(ctx)
+	}
 	// LM Studio's native API tells which models are loaded.
 	var native struct {
 		Data []struct {
@@ -106,13 +157,92 @@ func (l *LMStudio) pickModel(ctx context.Context) (string, error) {
 	return "", errors.New("LM Studio no tiene un modelo de chat disponible")
 }
 
+// pickOllama: OLLAMA_MODEL when the server has it, else the first model.
+func (l *LMStudio) pickOllama(ctx context.Context) (string, error) {
+	if IsOllamaCloud(l.url) && l.key == "" {
+		return "", errors.New("falta la clave de Ollama Cloud (Configuración de IA u OLLAMA_API_KEY)")
+	}
+	ms, err := l.ollamaModels(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, m := range ms {
+		if l.model == "" || m.ID == l.model {
+			return m.ID, nil
+		}
+	}
+	if l.model != "" {
+		return "", fmt.Errorf("%s no tiene el modelo %s", l.label(), l.model)
+	}
+	return "", fmt.Errorf("%s no tiene modelos", l.label())
+}
+
+// ollamaModels lists Ollama's models: the OpenAI-compatible /v1/models,
+// else the native /api/tags.
+func (l *LMStudio) ollamaModels(ctx context.Context) ([]ModelInfo, error) {
+	var oai struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	var out []ModelInfo
+	err := l.get(ctx, "/v1/models", &oai)
+	if err == nil {
+		for _, m := range oai.Data {
+			if m.ID != "" && !strings.Contains(m.ID, "embed") {
+				out = append(out, ModelInfo{ID: m.ID})
+			}
+		}
+		return sortModels(out), nil
+	}
+	if errors.Is(err, errUnauthorized) {
+		return nil, fmt.Errorf("%s rechazó la clave", l.label())
+	}
+	var tags struct {
+		Models []struct {
+			Name string `json:"name"`
+		} `json:"models"`
+	}
+	if err := l.get(ctx, "/api/tags", &tags); err != nil {
+		if errors.Is(err, errUnauthorized) {
+			return nil, fmt.Errorf("%s rechazó la clave", l.label())
+		}
+		return nil, fmt.Errorf("%s no responde en %s", l.label(), l.url)
+	}
+	for _, m := range tags.Models {
+		if m.Name != "" && !strings.Contains(m.Name, "embed") {
+			out = append(out, ModelInfo{ID: m.Name})
+		}
+	}
+	return sortModels(out), nil
+}
+
+// sortModels orders by id: Ollama's listing order changes between calls,
+// and the default model must not.
+func sortModels(ms []ModelInfo) []ModelInfo {
+	sort.Slice(ms, func(i, j int) bool { return ms[i].ID < ms[j].ID })
+	return ms
+}
+
+var errUnauthorized = errors.New("no autorizado")
+
+func (l *LMStudio) auth(req *http.Request) {
+	if l.key != "" {
+		req.Header.Set("Authorization", "Bearer "+l.key)
+	}
+}
+
 func (l *LMStudio) get(ctx context.Context, path string, out any) error {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, l.url+path, nil)
+	l.auth(req)
 	resp, err := l.http.Do(req)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return errUnauthorized
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
@@ -146,14 +276,21 @@ func (l *LMStudio) complete(ctx context.Context, body map[string]any) (oaiMsg, e
 	b, _ := json.Marshal(body)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, l.url+"/v1/chat/completions", bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
+	l.auth(req)
 	resp, err := l.http.Do(req)
 	if err != nil {
-		return oaiMsg{}, fmt.Errorf("LM Studio: %w", err)
+		return oaiMsg{}, fmt.Errorf("%s: %w", l.label(), err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return oaiMsg{}, fmt.Errorf("%s rechazó la clave (HTTP %d)", l.label(), resp.StatusCode)
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return oaiMsg{}, fmt.Errorf("%s: límite de uso alcanzado, prueba más tarde", l.label())
+	}
 	if resp.StatusCode != http.StatusOK {
-		return oaiMsg{}, fmt.Errorf("LM Studio HTTP %d: %s", resp.StatusCode, trunc(firstLine(string(data)), 300))
+		return oaiMsg{}, fmt.Errorf("%s HTTP %d: %s", l.label(), resp.StatusCode, trunc(firstLine(string(data)), 300))
 	}
 	var out struct {
 		Choices []struct {
@@ -161,7 +298,7 @@ func (l *LMStudio) complete(ctx context.Context, body map[string]any) (oaiMsg, e
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(data, &out); err != nil || len(out.Choices) == 0 {
-		return oaiMsg{}, errors.New("LM Studio devolvió una respuesta vacía")
+		return oaiMsg{}, fmt.Errorf("%s devolvió una respuesta vacía", l.label())
 	}
 	m := out.Choices[0].Message
 	m.Content = stripThinking(m.Content)
@@ -236,7 +373,8 @@ func (l *LMStudio) JSON(ctx context.Context, system, prompt string, schema map[s
 	}
 	m, err := l.complete(ctx, body)
 	if err != nil && schema != nil {
-		// Older LM Studio builds reject response_format: retry without it.
+		// Older LM Studio builds, and Ollama Cloud models, reject
+		// response_format: retry without it.
 		delete(body, "response_format")
 		m, err = l.complete(ctx, body)
 	}

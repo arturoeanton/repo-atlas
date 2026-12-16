@@ -299,25 +299,29 @@ export interface PeopleFileContext {
   line?: number; blamed?: boolean; pre_window?: boolean; commit?: PeopleCommit & { person?: PersonLite }
 }
 
-export type AIProviderName = 'agy' | 'lmstudio' | 'anthropic'
+export type AIProviderName = 'agy' | 'lmstudio' | 'ollama' | 'codex' | 'anthropic'
 export interface AISettings {
   order: AIProviderName[]
   agy_model: string; agy_effort: string; agy_timeout_sec: number
   lmstudio_url: string; lmstudio_model: string
   anthropic_model: string
+  ollama_url: string; ollama_model: string
+  codex_model: string
 }
 export interface AISettingsResponse {
   can_edit: boolean
   source: 'env' | 'ui'
   updated_by?: string; updated_at?: string
   settings: AISettings
-  anthropic_key: { set: boolean; source?: 'ui' | 'env' }
+  anthropic_key: AIKeyInfo
+  ollama_key: AIKeyInfo
   agy_bridge: boolean
   providers: AIProviderName[]
   efforts: string[]
   status: AIStatus
 }
-export interface AIDraft { settings: AISettings; anthropic_key?: string; clear_anthropic_key?: boolean }
+export interface AIKeyInfo { set: boolean; source?: 'ui' | 'env' }
+export interface AIDraft { settings: AISettings; anthropic_key?: string; clear_anthropic_key?: boolean; ollama_key?: string; clear_ollama_key?: boolean }
 export interface AIModel { id: string; label?: string; loaded?: boolean }
 export interface AITestResult { ok: boolean; provider: string; model?: string; latency_ms?: number; stage?: 'check' | 'ping'; error?: string }
 

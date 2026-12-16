@@ -87,8 +87,14 @@ func ParseAgyModels(out string) []ModelInfo {
 	return ms
 }
 
-// Models lists LM Studio's chat models, loaded ones first.
+// Models lists LM Studio's chat models, loaded ones first (or Ollama's).
 func (l *LMStudio) Models(ctx context.Context) ([]ModelInfo, error) {
+	if l.kind == "ollama" {
+		if IsOllamaCloud(l.url) && l.key == "" {
+			return nil, errors.New("falta la clave de Ollama Cloud")
+		}
+		return l.ollamaModels(ctx)
+	}
 	var native struct {
 		Data []struct {
 			ID    string `json:"id"`
