@@ -37,7 +37,7 @@ Se parte de 100 y se resta:
 - complejidad media > 8: −15 (> 6: −8);
 - duplicación > 10 %: −12 (> 5 %: −6);
 - bus factor 1 con ≥ 20 commits: −8;
-- cada hallazgo alto: −8, medio: −4, bajo: −1.
+- cada hallazgo alto: −8, medio: −4, bajo: −1; pero cada regla resta como mucho 3 veces la penalidad de su peor hallazgo (25 llamadas sin timeout son un problema, no 25), y los hallazgos bajos juntos restan como mucho 10. Es el mismo criterio que el puntaje de Seguridad y Calidad.
 
 Umbrales en rojo en la tabla de métricas: complejidad > 8, duplicación > 8 %, cobertura < 60 %, bus factor ≤ 1. Es una fórmula simple y explicable, no un estándar de la industria. `why` lista cada penalización aplicada.
 

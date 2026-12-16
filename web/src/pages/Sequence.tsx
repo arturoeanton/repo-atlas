@@ -126,7 +126,10 @@ function SequenceBody({ workspace, flowId, flows, flowsError, detail, loading, e
                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={confidenceColor(flow.confidence)} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none', marginTop: 2 }}>
                   <path d={flow.confidence === 'alta' ? 'm5 12 4.5 4.5L19 7' : 'M12 8v5 M12 16.5v.5'} />
                 </svg>
-                <span>Reconstruido desde rutas, llamadas internas, tipos declarados, clientes HTTP/gRPC y tópicos. Confianza {flow.confidence || '—'}.</span>
+                <span>
+                  Reconstruido desde rutas, llamadas internas, tipos declarados, clientes HTTP/gRPC y tópicos. Confianza {flow.confidence || '—'}.
+                  {flow.truncated && ' El flujo es largo: se muestran las primeras llamadas internas y el resto queda fuera (con lo que ellas llaman).'}
+                </span>
               </div>
             </SidePanel>
           </div>

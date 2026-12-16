@@ -55,6 +55,17 @@ func enums(repo string, facts model.Facts, src map[string][]byte) []model.StateM
 		}
 	}
 	sort.Strings(paths)
+	// States written as strings in the tests ("confirmed"): a test that
+	// checks the stored value covers the state as much as one that names
+	// the constant.
+	testLits := map[string]bool{}
+	for _, p := range paths {
+		if symbols.IsTestPath(p) {
+			for _, l := range testLitRe.FindAllStringSubmatch(string(src[p]), -1) {
+				testLits[l[1]+l[2]+l[3]] = true
+			}
+		}
+	}
 	for _, en := range facts.Enums {
 		if !nameRe.MatchString(en.Name) || len(en.Members) < 2 {
 			continue
@@ -186,7 +197,7 @@ func enums(repo string, facts model.Facts, src map[string][]byte) []model.StateM
 		testedD := map[string]bool{}
 		for _, m := range en.Members {
 			names = append(names, display(m))
-			testedD[display(m)] = tested[m]
+			testedD[display(m)] = tested[m] || testLits[display(m)]
 		}
 		finish(&sm, repo, names, map[string]bool{display(initial): true}, testedD, testFile)
 		out = append(out, sm)
@@ -228,28 +239,35 @@ func finish(sm *model.StateMachine, repo string, names []string, initial, tested
 				from = "cualquier estado"
 			}
 			sm.Alerts = append(sm.Alerts, model.Finding{
-				ID: fmt.Sprintf("%s:alert:%s:%s:%d", repo, sm.Name, t.Evidence.Path, t.Evidence.Line), Repo: repo, Rule: "state-off-pattern", Severity: model.SevHigh,
+				ID: fmt.Sprintf("%s:alert:%s:%s:%d", repo, sm.Name, t.Evidence.Path, t.Evidence.Line), Repo: repo, Rule: "state-off-pattern", Severity: model.SevMedium,
 				Title:    fmt.Sprintf("Transición %s → %s en %s() no encaja con el patrón dominante (%s).", from, t.To, t.Trigger, filepath.Base(dom)),
 				Evidence: t.Evidence,
 			})
 		}
 	}
 	sm.States = sm.States[:0]
+	var untested []string
 	for _, d := range names {
 		st := model.State{Name: d, Initial: initial[d], Tested: tested[d]}
 		st.Final = !outgoing[d] && incoming[d]
 		sm.States = append(sm.States, st)
 		if !st.Tested && (incoming[d] || st.Initial) {
-			ev := model.Evidence{Repo: repo, Path: testFile}
-			if testFile == "" {
-				ev = sm.Evidence
-			}
-			sm.Alerts = append(sm.Alerts, model.Finding{
-				ID: fmt.Sprintf("%s:alert:%s:untested:%s", repo, sm.Name, d), Repo: repo, Rule: "state-untested", Severity: model.SevMedium,
-				Title: fmt.Sprintf("El estado %s no tiene pruebas que lo cubran.", d), Evidence: ev,
-			})
+			untested = append(untested, d)
 		}
 	}
+	// One alert per machine, pointing at the machine: «sin pruebas» is a
+	// gap in the tests, one problem however many states it leaves out.
+	if len(untested) > 0 {
+		title := fmt.Sprintf("El estado %s no tiene pruebas que lo cubran.", untested[0])
+		if len(untested) > 1 {
+			title = fmt.Sprintf("%d estados sin pruebas que los cubran: %s.", len(untested), strings.Join(untested, ", "))
+		}
+		sm.Alerts = append(sm.Alerts, model.Finding{
+			ID: fmt.Sprintf("%s:alert:%s:untested", repo, sm.Name), Repo: repo, Rule: "state-untested", Severity: model.SevLow,
+			Title: title, Evidence: sm.Evidence,
+		})
+	}
+	_ = testFile
 }
 
 func enclosing(fs []model.Function, line int) string {

@@ -157,7 +157,10 @@ func parse(sql string) *stmt {
 	cur := ""
 	for i := start; i < len(toks); i++ {
 		t := toks[i]
-		if t.depth == s.base && clauseKW[t.u] {
+		// «SELECT DISTINCT ON (expr)» (PostgreSQL): that ON belongs to the
+		// select list, it does not start a join condition.
+		distinctOn := t.u == "ON" && i > 0 && toks[i-1].u == "DISTINCT"
+		if t.depth == s.base && clauseKW[t.u] && !distinctOn {
 			cur = t.u
 			if t.u == "ON" && i+1 < len(toks) && toks[i+1].u == "CONFLICT" {
 				cur = "CONFLICT"
@@ -345,6 +348,9 @@ func (s *stmt) condition(ts []token, main string) string {
 }
 
 func joinOr(xs []string) string {
+	if len(xs) == 0 {
+		return ""
+	}
 	if len(xs) == 1 {
 		return xs[0]
 	}
@@ -352,6 +358,9 @@ func joinOr(xs []string) string {
 }
 
 func joinAnd(xs []string) string {
+	if len(xs) == 0 {
+		return ""
+	}
 	if len(xs) == 1 {
 		return xs[0]
 	}
@@ -455,9 +464,17 @@ func (s *stmt) colsList(ts []token, main string) []string {
 
 // Explain describes a statement; an empty sentence means it is not SQL the
 // explainer understands (it is then shown as is).
-func Explain(sql string, o Options) Explanation {
+//
+// SQL the explainer trips on is still SQL: it comes back without a sentence
+// (shown as is) instead of taking the data model of the repo down with it.
+func Explain(sql string, o Options) (e Explanation) {
 	s := parse(sql)
-	e := Explanation{Op: s.op, Tables: s.tables, Params: s.params()}
+	e = Explanation{Op: s.op, Tables: s.tables, Params: s.params()}
+	defer func() {
+		if recover() != nil {
+			e = Explanation{Op: s.op, Tables: s.tables, Params: s.params()}
+		}
+	}()
 	if s.op == "" || len(s.tables) == 0 {
 		return e
 	}
@@ -511,12 +528,47 @@ func Explain(sql string, o Options) Explanation {
 				what = joinAnd(cols)
 			}
 		}
-		distinct := len(s.clauses["SELECT"]) > 0 && s.clauses["SELECT"][0].u == "DISTINCT"
+		sel := s.clauses["SELECT"]
+		distinct := len(sel) > 0 && sel[0].u == "DISTINCT"
+		perKey := ""
+		if distinct && len(sel) > 1 && sel[1].u == "ON" {
+			// DISTINCT ON (k1, k2) cols: one row per key, the first one in
+			// the ORDER BY. The keys are between the parentheses after ON.
+			distinct = false
+			rest := sel[2:]
+			if len(rest) > 0 && rest[0].s == "(" {
+				end := len(rest)
+				for j := 1; j < len(rest); j++ {
+					if rest[j].s == ")" && rest[j].depth == rest[0].depth {
+						end = j
+						break
+					}
+				}
+				perKey = joinAnd(s.colsList(rest[1:end], main))
+				if end < len(rest) {
+					rest = rest[end+1:]
+				} else {
+					rest = nil
+				}
+			}
+			cols = s.colsList(rest, main)
+			what = "todas las columnas"
+			if len(cols) > 1 || len(cols) == 1 && !strings.HasSuffix(cols[0], "*") {
+				if len(cols) > 4 {
+					what = joinAnd(cols[:4]) + fmt.Sprintf(" (y %d más)", len(cols)-4)
+				} else {
+					what = joinAnd(cols)
+				}
+			}
+		}
 		if distinct {
-			cols = s.colsList(s.clauses["SELECT"][1:], main)
+			cols = s.colsList(sel[1:], main)
 			what = "los valores distintos de " + joinAnd(cols)
 		}
 		e.Sentence = "Lee " + what + " de " + main + others
+		if perKey != "" {
+			e.Sentence += ", una sola fila por cada " + perKey + " (la primera según el orden)"
+		}
 		aggs, filtered := 0, 0
 		for _, c := range cols {
 			if aggRe.MatchString(c) {

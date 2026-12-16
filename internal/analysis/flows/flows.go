@@ -91,6 +91,9 @@ type Flow struct {
 	Functions    map[string][]string `json:"functions"` // participant -> function IDs traversed
 	Confidence   string              `json:"confidence"`
 	Critical     bool                `json:"critical"`
+	// Truncated: the flow had more internal calls than MaxInternalSteps;
+	// the ones past the cap (and what they call) are not shown.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 type index struct {
@@ -218,16 +221,17 @@ type node struct {
 }
 
 type builder struct {
-	ix      *index
-	steps   []Step
-	root    *node
-	cur     *node
-	visited map[string]bool
-	pending []model.Entry
-	done    map[string]bool
-	funcs   map[string][]string
-	parts   map[string]Participant
-	order   [][2]string // (participant, function) in traversal order
+	ix        *index
+	truncated bool // MaxInternalSteps left internal calls out
+	steps     []Step
+	root      *node
+	cur       *node
+	visited   map[string]bool
+	pending   []model.Entry
+	done      map[string]bool
+	funcs     map[string][]string
+	parts     map[string]Participant
+	order     [][2]string // (participant, function) in traversal order
 }
 
 func newBuilder(ix *index) *builder {
@@ -289,7 +293,14 @@ func (b *builder) flatten() {
 					continue
 				}
 				key := k.step.From + ">" + k.step.To + "|" + k.step.Label
-				if !seen[key] && internal < MaxInternalSteps {
+				if !seen[key] {
+					if internal >= MaxInternalSteps {
+						// Over the cap the whole call is left out: emitting
+						// what hangs below it would show arrows from a
+						// component nobody called.
+						b.truncated = true
+						continue
+					}
 					seen[key] = true
 					internal++
 					b.steps = append(b.steps, k.step)
@@ -503,8 +514,16 @@ func (b *builder) walk(repo, funcID string, depth int) {
 	selfRepo := graph.RepoNodeID(repo)
 	calls := append([]model.Call(nil), b.ix.calls[repo][funcID]...)
 	sort.SliceStable(calls, func(i, j int) bool { return calls[i].Line < calls[j].Line })
-	dbDone := false
+	dbSeen := map[string]bool{} // one step per distinct operation (SELECT users, INSERT orders…)
 	seenLine := map[int]bool{}
+	// connect(), begin(), SaveChangesAsync(): plumbing around the queries.
+	// Shown only when the function has no access naming a table.
+	tabled := false
+	for _, c := range calls {
+		for _, o := range b.ix.outs[repo][fmt.Sprintf("%s|%d", funcID, c.Line)] {
+			tabled = tabled || o.Kind == model.OutDB && len(o.Tables) > 0
+		}
+	}
 	for _, c := range calls {
 		outs := b.ix.outs[repo][fmt.Sprintf("%s|%d", funcID, c.Line)]
 		if len(outs) == 1 && outs[0].Kind == model.OutDB && outs[0].SQL == "" && len(outs[0].Tables) == 0 && strings.EqualFold(outs[0].Method, c.Name) && b.implementedHere(repo, c, f) {
@@ -552,11 +571,12 @@ func (b *builder) walk(repo, funcID string, depth int) {
 						}
 					}
 				case model.OutDB:
-					if dbDone {
+					label := dbStepLabel(o)
+					if dbSeen[label] || tabled && len(o.Tables) == 0 {
 						continue
 					}
-					dbDone = true
-					b.add(Step{From: self, To: graph.InfraNodeID(o.DB), Label: dbStepLabel(o), Kind: StepCall, Confidence: b.ix.edgeConf[selfRepo+">"+graph.InfraNodeID(o.DB)], Evidence: o.Evidence})
+					dbSeen[label] = true
+					b.add(Step{From: self, To: graph.InfraNodeID(o.DB), Label: label, Kind: StepCall, Confidence: b.ix.edgeConf[selfRepo+">"+graph.InfraNodeID(o.DB)], Evidence: o.Evidence})
 				}
 			}
 			continue
@@ -857,7 +877,7 @@ func buildFlow(ix *index, e model.Entry) built {
 		name = Trigger(e)
 	}
 	fl := Flow{Name: name, DetectedName: name, EntryID: e.ID, Kind: e.Kind, Trigger: Trigger(e), Method: e.Method, Route: e.Route, Repo: e.Repo,
-		Framework: e.Framework, Handler: e.Handler, CrossRepo: cross, Internal: ix.internal[e.ID], Steps: steps, Functions: funcs, Confidence: minConf,
+		Framework: e.Framework, Handler: e.Handler, CrossRepo: cross, Internal: ix.internal[e.ID], Steps: steps, Functions: funcs, Confidence: minConf, Truncated: b.truncated,
 		Repos: []string{}, Infra: []string{}}
 	if e.Kind == model.EntryGRPC && fl.Method == "" {
 		fl.Method, fl.Route = "gRPC", e.Service+"/"+e.RPC

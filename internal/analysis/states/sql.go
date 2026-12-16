@@ -35,6 +35,7 @@ var (
 	createRe    = regexp.MustCompile(`(?is)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-z_][a-z0-9_.]*)"?\s*\(`)
 	insertRe    = regexp.MustCompile(`(?is)\bINSERT\s+INTO\s+"?([a-z_][a-z0-9_.]*)"?\s*\(([^)]*)\)\s*VALUES\s*\(`)
 	litRe       = regexp.MustCompile(`'([^'\n]{1,40})'`)
+	testLitRe   = regexp.MustCompile("'([^'\\n]{1,40})'|\"([^\"\\n]{1,40})\"|`([^`\\n]{1,40})`")
 	stateNameRe = regexp.MustCompile(`(?i)^` + stateColRe + `$`)
 )
 
@@ -131,8 +132,8 @@ func SQL(repo string, facts model.Facts, src map[string][]byte) []model.StateMac
 	for _, p := range paths {
 		text := string(src[p])
 		if symbols.IsTestPath(p) {
-			for _, l := range litRe.FindAllStringSubmatch(text, -1) {
-				tested[l[1]] = true
+			for _, l := range testLitRe.FindAllStringSubmatch(text, -1) {
+				tested[l[1]+l[2]+l[3]] = true // a test writes the state as a string: 'x', "x" or `x`
 			}
 			testFiles = append(testFiles, p)
 			continue

@@ -5,6 +5,7 @@ package symbols
 
 import (
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -185,10 +186,23 @@ func IsTestPath(p string) bool {
 		strings.HasSuffix(base, "tests.cs"), strings.HasSuffix(base, "test.cs"):
 		return true
 	}
-	return strings.Contains(lp, "/src/test/") || strings.HasPrefix(lp, "src/test/") ||
+	if strings.Contains(lp, "/src/test/") || strings.HasPrefix(lp, "src/test/") ||
 		strings.Contains(lp, "/tests/") || strings.HasPrefix(lp, "tests/") ||
-		strings.Contains(lp, "/__tests__/") || strings.Contains(lp, ".tests/")
+		strings.Contains(lp, "/__tests__/") || strings.Contains(lp, ".tests/") {
+		return true
+	}
+	// .NET test projects: Acme.Tests.Catalog/, Billing.UnitTests/,
+	// Api.IntegrationTests/, Foo.Test/.
+	dirs := strings.Split(lp, "/")
+	for _, d := range dirs[:len(dirs)-1] {
+		if dotNetTestDirRe.MatchString(d) {
+			return true
+		}
+	}
+	return false
 }
+
+var dotNetTestDirRe = regexp.MustCompile(`\.(?:unit|integration|functional|acceptance|component|e2e|end2end|architecture)?tests?(?:\.|$)`)
 
 // TSLanguage is the tree-sitter grammar of the language (for packages that
 // walk the syntax tree themselves, e.g. the class diagram).

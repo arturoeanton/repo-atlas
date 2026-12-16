@@ -34,6 +34,18 @@ func TestLocalDir(t *testing.T) {
 		}
 	}
 	fmt.Println("flows", len(ws.Flows))
+	for _, r := range ws.Repos {
+		fmt.Println("HEALTH", r.Repo.Name, r.Code.Health, r.Code.HealthDetail)
+		for _, sm := range r.StateMachines {
+			for _, a := range sm.Alerts {
+				fmt.Printf("SM %s %s %s @ %s:%d %s\n", sm.Name, a.Severity, a.Rule, a.Evidence.Path, a.Evidence.Line, a.Title)
+			}
+		}
+		for _, f := range r.Findings {
+			fmt.Printf("RF %s %s @ %s:%d %s\n", f.Severity, f.Rule, f.Evidence.Path, f.Evidence.Line, f.Title)
+		}
+	}
+	fmt.Println("DATAMODEL tables", len(ws.DataModel.Tables), "relations", len(ws.DataModel.Relations), "queries", len(ws.DataModel.Queries), "degraded", ws.Degraded)
 	// RA_FINDINGS=1 also prints the Seguridad and Calidad findings (triage).
 	if os.Getenv("RA_FINDINGS") != "" {
 		for _, in := range []inspect.Inspection{ws.Security, ws.Quality} {
@@ -60,7 +72,7 @@ func TestLocalDir(t *testing.T) {
 			layer[p.ID] = p.Layer
 		}
 		for _, s := range f.Steps {
-			fmt.Printf("   %s [%s] -> %s [%s] : %s (%s)\n", s.From, layer[s.From], s.To, layer[s.To], s.Label, s.Confidence)
+			fmt.Printf("   %s [%s] -> %s [%s] : %s (%s) @ %s:%d\n", s.From, layer[s.From], s.To, layer[s.To], s.Label, s.Confidence, s.Evidence.Path, s.Evidence.Line)
 		}
 	}
 }

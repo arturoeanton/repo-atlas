@@ -1,17 +1,17 @@
 import type { GraphEdge, Topology } from '../../api/types'
 
-/** A declared edge from a repo to the service its package client calls. */
-export const isClientEdge = (e: GraphEdge) => e.protocol === 'cliente' && e.confidence === 'declarada'
+/** An edge from a repo to the service its package client calls (declared, or read from the code). */
+export const isClientEdge = (e: GraphEdge) => e.protocol === 'cliente'
 
 const dbEdgesOf = (t: Topology, repo: string) => t.edges.filter((x) => x.from === repo && x.protocol === 'SQL')
 
-/** Whether the «Datos» view differs from «Red»: some declared client reaches a service that has a database. */
+/** Whether the «Datos» view differs from «Red»: some client reaches a service that has a database. */
 export function hasDataView(t: Topology): boolean {
   return t.edges.some((e) => isClientEdge(e) && dbEdgesOf(t, e.to).length > 0)
 }
 
 /**
- * «Datos» view: where each repo's data really lives. A declared client edge
+ * «Datos» view: where each repo's data really lives. A client edge
  * A → G (G being, say, a data gateway) becomes A → G's databases, labeled
  * «vía G»; G keeps its own edges. «Red» is the topology as is.
  */

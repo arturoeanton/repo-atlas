@@ -4,6 +4,7 @@
 package codemetrics
 
 import (
+	"fmt"
 	"hash/fnv"
 	"math"
 	"regexp"
@@ -93,6 +94,28 @@ func duplication(files []model.FileInfo, src map[string][]byte) float64 {
 	return math.Round(float64(dupTokens)/float64(totalTokens)*1000) / 10
 }
 
+// Health penalties for findings: alto 8, medio 4, bajo 1. Each rule
+// subtracts at most HealthRuleCap times its worst penalty, so one pattern
+// repeated 25 times counts as one problem with weight, not as 25 (the same
+// rule as the Seguridad and Calidad scores); low findings subtract at most
+// HealthLowCap in total, so a tail of minor notes cannot sink the score.
+const (
+	HealthRuleCap = 3
+	HealthLowCap  = 10
+)
+
+func findingPenalty(sev string) int {
+	switch sev {
+	case model.SevHigh:
+		return 8
+	case model.SevMedium:
+		return 4
+	case model.SevLow:
+		return 1
+	}
+	return 0
+}
+
 // Health turns metrics and findings into a 0-100 score. The formula is
 // documented in docs/ARCHITECTURE.md.
 func Health(m model.CodeMetrics, git model.GitStats, findings []model.Finding) (int, []string) {
@@ -117,15 +140,41 @@ func Health(m model.CodeMetrics, git model.GitStats, findings []model.Finding) (
 	if git.BusFactor != nil && *git.BusFactor <= 1 && git.Commits >= 20 {
 		pen(8, "bus factor 1")
 	}
+	type acc struct{ n, sum, worst int }
+	byRule := map[string]*acc{}
+	var rules []string
 	for _, f := range findings {
-		switch f.Severity {
-		case model.SevHigh:
-			pen(8, f.Rule)
-		case model.SevMedium:
-			pen(4, f.Rule)
-		case model.SevLow:
-			pen(1, f.Rule)
+		p := findingPenalty(f.Severity)
+		if p == 0 {
+			continue
 		}
+		a := byRule[f.Rule]
+		if a == nil {
+			a = &acc{}
+			byRule[f.Rule] = a
+			rules = append(rules, f.Rule)
+		}
+		a.n++
+		a.sum += p
+		a.worst = max(a.worst, p)
+	}
+	sort.Strings(rules)
+	low := 0
+	for _, r := range rules {
+		a := byRule[r]
+		v := min(a.sum, HealthRuleCap*a.worst)
+		if a.worst == 1 {
+			v = min(v, HealthLowCap-low)
+			low += v
+		}
+		if v <= 0 {
+			continue
+		}
+		reason := r
+		if a.n > 1 {
+			reason = fmt.Sprintf("%s ×%d", r, a.n)
+		}
+		pen(v, fmt.Sprintf("%s (−%d)", reason, v))
 	}
 	if score < 0 {
 		score = 0

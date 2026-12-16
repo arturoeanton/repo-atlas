@@ -37,6 +37,7 @@ function ClientCard({ slug, c, repos, canEdit }: { slug: string; c: TopologyClie
       setBusy(false)
     }
   }
+  const byCode = c.target_by === 'código'
   const from = c.package ? `del paquete ${c.package}` : c.namespace ? `de ${c.namespace}` : 'de un paquete'
   return (
     <div className="gv-client" aria-label={`Cliente ${c.type}`}>
@@ -45,14 +46,18 @@ function ClientCard({ slug, c, repos, canEdit }: { slug: string; c: TopologyClie
         <span className="muted">{c.calls} {c.calls === 1 ? 'llamada' : 'llamadas'} · {c.methods.join(', ')}</span>
       </div>
       <p className="gv-client-why">
-        Tipo {from}: el código no muestra a qué servicio llama, así que no se dibuja como acceso a una base de datos.
+        {byCode
+          ? <>Tipo {from}: no es un acceso a una base de datos. La dirección a la que llama sale de una configuración que el propio código usa.</>
+          : <>Tipo {from}: el código no muestra a qué servicio llama, así que no se dibuja como acceso a una base de datos.</>}
       </p>
       {c.target && !picking ? (
         <div className="gv-client-row">
-          <span>Va a <strong>{c.target}</strong>{c.target_by && <span className="muted"> · declarado por {c.target_by}</span>}</span>
+          <span>Va a <strong>{c.target}</strong>{byCode
+            ? <span className="muted"> · detectado en el código</span>
+            : c.target_by && <span className="muted"> · declarado por {c.target_by}</span>}</span>
           {canEdit && <>
             <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setPicking(true)}>Cambiar</button>
-            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void save('')}>Quitar</button>
+            {!byCode && <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void save('')}>Quitar</button>}
           </>}
         </div>
       ) : c.suggest && !picking ? (

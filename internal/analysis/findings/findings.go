@@ -5,6 +5,7 @@ package findings
 
 import (
 	"fmt"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/inventory"
 	"regexp"
 	"sort"
 	"strings"
@@ -103,19 +104,43 @@ func Run(in Input) []model.Finding {
 		}
 	}
 
-	// R2: synchronous calls without timeout or deadline (backend only).
+	// R2: synchronous calls without timeout or deadline (backend only). An
+	// HTTP call is reported when the code shows its client has none (see
+	// timeoutOf), once per function: ten calls through the same client are
+	// one problem, not ten.
 	if in.Kind != model.KindFrontend {
+		reported := map[string]bool{}
+		browser := map[string]bool{}
+		roots := inventory.NodeRoots(in.Inv.Manifests)
+		for p, b := range in.Sources {
+			if isBrowserScript(p, b, roots) {
+				browser[p] = true
+			}
+		}
 		for _, o := range in.Outbounds {
 			if (o.Kind != model.OutHTTP && (o.Kind != model.OutGRPC || o.RPC == "")) || o.FromFunc == "" {
 				continue
 			}
-			if timeoutRe.MatchString(body(o.FromFunc)) {
+			if reported[o.FromFunc] || browser[o.Evidence.Path] || symbols.IsTestPath(o.Evidence.Path) {
+				continue
+			}
+			b := body(o.FromFunc)
+			if timeoutRe.MatchString(b) {
 				continue
 			}
 			what := "Cliente HTTP sin timeout configurado"
 			if o.Kind == model.OutGRPC {
 				what = fmt.Sprintf("Llamada gRPC %s sin deadline configurado", o.RPC)
+			} else {
+				c, ok := httpCallOf(in.Facts.Calls, o)
+				if !ok || timeoutOf(c, b, in.Sources) != timeoutMissing {
+					continue
+				}
+				if c.Line != o.Evidence.Line {
+					o.Evidence = model.Evidence{Repo: o.Evidence.Repo, Path: c.Path, Line: c.Line}
+				}
 			}
+			reported[o.FromFunc] = true
 			add("no-timeout", model.SevMedium, what+".", o.Evidence, o.FromFunc)
 		}
 	}

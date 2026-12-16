@@ -28,10 +28,19 @@ var (
 	// fillerWordRe: values that describe themselves (demo-secret-token,
 	// my-password, Okta-Conf-Password-99!) are fixtures, not credentials.
 	fillerWordRe     = regexp.MustCompile(`(?i)demo|dummy|fake|sample|example|placeholder|changeme|passw|secret|token|local|dev[-_]`)
-	camelNotSecretRe = regexp.MustCompile(`[a-z0-9](?:Mode|Kind|Type|Name|Field|Policy|Strategy|Rule|Pattern|Env|Header|URL|Url|Path|File|Key[Ii]d|ID|Id|Prefix|Length|Len|TTL|Ttl|Expiry|Endpoint)$`)
+	camelNotSecretRe = regexp.MustCompile(`[a-z0-9](?:Mode|Kind|Type|Name|Field|Policy|Strategy|Rule|Pattern|Env|Header|URL|Url|Path|File|Key[Ii]d|ID|Id|Prefix|Length|Len|TTL|Ttl|Expiry|Endpoint|Context|Purpose|Domain|Scope|Namespace|Label|Version|Topic|Queue|Event|Route|Message|Msg|Description)$`)
 	slugRe           = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[-_.][a-z0-9]+)+$|^[a-z]+$`)
 	credShapeRe      = regexp.MustCompile(`^[A-Za-z0-9+/=_\-.]{16,}$`)
 )
+
+var configTemplateRe = regexp.MustCompile(`(?i)(?:^|[./_-])(?:example|sample|template|dist|tpl|defaults?)(?:[./_-]|$)`)
+
+// isConfigTemplate: .env.example, .env.sample, config.template.yml,
+// settings.dist.json…
+func isConfigTemplate(p string) bool {
+	base := p[strings.LastIndex(p, "/")+1:]
+	return configTemplateRe.MatchString(base)
+}
 
 // redact hides secret values in a snippet (shared helper, internal/redact).
 func redact(s string) string { return redactText(s) }
@@ -106,6 +115,12 @@ func (c *repoCtx) secrets(f *file, surface *[]SecretRef) {
 			}
 		}
 		if found {
+			continue
+		}
+		// A template of the configuration (.env.example, config.sample.yml)
+		// documents the keys; only a value with a credential's shape (caught
+		// above) is a leak there.
+		if isConfigTemplate(f.Path) {
 			continue
 		}
 		re := codeSecretRe

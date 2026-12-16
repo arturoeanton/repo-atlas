@@ -11,18 +11,18 @@ API_TOKEN = "changeme"
 SMTP_PASSWORD = "Xq7-vR2m9LpZ"  # want: hardcoded-password
 
 
-@router.post("/contact")  # want: unauthenticated-endpoint
+@router.post("/contact")  # public by design (APIRouter prefix="/public"): on the attack surface, not a finding
 def contact(message: str):
     return {"ok": True}
 
 
-@router.get("/search")  # want: unauthenticated-endpoint
+@router.get("/search")  # public by design (APIRouter prefix="/public"): on the attack surface, not a finding
 def search(q: str, conn=None):
     rows = conn.execute(text("SELECT id FROM items WHERE name = :q"), {"q": q})
     return list(rows)
 
 
-@router.get("/files")  # want: unauthenticated-endpoint
+@router.get("/files")  # public by design (APIRouter prefix="/public"): on the attack surface, not a finding
 def read_file(name: str):
     base = os.path.realpath("/srv/files")
     path = os.path.realpath(os.path.join(base, name))
@@ -32,7 +32,7 @@ def read_file(name: str):
         return fh.read()
 
 
-@router.get("/raw")  # want: unauthenticated-endpoint
+@router.get("/raw")  # public by design (APIRouter prefix="/public"): on the attack surface, not a finding
 def read_raw(name: str):
     with open("/srv/files/" + name) as fh:  # want: path-traversal
         return fh.read()

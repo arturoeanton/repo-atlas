@@ -139,6 +139,106 @@ func SafeName(name string) bool {
 	return true
 }
 
+var (
+	// thirdPartyHeadRe: the first lines of a library someone copied into
+	// the repo (its license banner) or of a bundle a build produced.
+	thirdPartyHeadRe = regexp.MustCompile(`(?i)^\s*/\*!|@license\b|\bwebpackBootstrap\b|__webpack_require__|\bDistributed under an? \w+ license|\bReleased under the \w+ license|\bLicensed under (?:the )?MIT\b`)
+	// versionDirRe: a directory named after a library version
+	// (bootstrap/5.0.1, codemirror-5.61.1, jquery@3.6.0).
+	versionDirRe = regexp.MustCompile(`^(?:[\w.-]*[-@])?v?\d+\.\d+(?:\.\d+)?$`)
+	// copyrightRe / licenseRe: the opening comment of a library
+	// («(c) 2009-2018 Torstein Honsi … License: …», «Copyright 2006 Google
+	// Inc. Licensed under the Apache License»).
+	copyrightRe = regexp.MustCompile(`(?i)\(c\)|©|copyright`)
+	licenseRe   = regexp.MustCompile(`(?i)\blicen[cs]e`)
+	// vendorDirs hold copied libraries in a site's assets.
+	vendorDirs = map[string]bool{"vendor": true, "vendors": true, "plugins": true, "libs": true, "third_party": true, "third-party": true, "thirdparty": true, "external": true, "bower_components": true}
+)
+
+// ThirdParty reports whether a JS or CSS file is a library copied into the
+// repo or a generated bundle, judged from the file itself: the license
+// banner libraries ship with, webpack's runtime, a directory named after a
+// version, or a UMD/ES5 build name. Their innerHTML, eval or HTTP calls are
+// not the product's: reporting them buried the real findings.
+func ThirdParty(rel string, b []byte, nodeRoots []string) bool {
+	lower := strings.ToLower(rel)
+	switch filepath.Ext(lower) {
+	case ".js", ".mjs", ".cjs", ".css":
+	default:
+		return false
+	}
+	base := filepath.Base(lower)
+	for _, suf := range []string{".umd.js", ".es5.js", ".esm.js", ".iife.js", ".amd.js"} {
+		if strings.HasSuffix(base, suf) {
+			return true
+		}
+	}
+	dirs := strings.Split(lower, "/")
+	vendorDir := false
+	for _, d := range dirs[:len(dirs)-1] {
+		if versionDirRe.MatchString(d) {
+			return true
+		}
+		vendorDir = vendorDir || vendorDirs[d]
+	}
+	head := b[:min(len(b), 1500)]
+	if thirdPartyHeadRe.Match(head) {
+		return true
+	}
+	// A Node project's own sources may carry a license header; a script
+	// served as is (no package.json above it) or kept under plugins/,
+	// vendor/… with a copyright-and-license banner is someone else's code.
+	inNode := false
+	for _, r := range nodeRoots {
+		if r == "" || strings.HasPrefix(rel, r+"/") {
+			inNode = true
+			break
+		}
+	}
+	if inNode && !vendorDir {
+		return false
+	}
+	c := leadingComment(head)
+	return vendorDir && c != "" || copyrightRe.MatchString(c) && licenseRe.MatchString(c)
+}
+
+// leadingComment is the comment a file starts with (/* … */ or // lines).
+func leadingComment(b []byte) string {
+	s := strings.TrimLeft(string(b), " \t\r\n\ufeff")
+	if strings.HasPrefix(s, "/*") {
+		if i := strings.Index(s, "*/"); i >= 0 {
+			return s[:i]
+		}
+		return s
+	}
+	var out strings.Builder
+	for _, l := range strings.Split(s, "\n") {
+		l = strings.TrimSpace(l)
+		if !strings.HasPrefix(l, "//") {
+			break
+		}
+		out.WriteString(l)
+		out.WriteByte('\n')
+	}
+	return out.String()
+}
+
+// NodeRoots are the directories of the package.json files among paths ("" for
+// the root one).
+func NodeRoots(paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		if filepath.Base(p) == "package.json" {
+			d := filepath.ToSlash(filepath.Dir(p))
+			if d == "." {
+				d = ""
+			}
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 // Generated reports minified bundles and source maps by name.
 func Generated(name string) bool {
 	l := strings.ToLower(name)
@@ -270,7 +370,12 @@ func Run(root string) (Result, error) {
 		res.Skipped = append(res.Skipped, fmt.Sprintf("solo se analizaron los primeros %d archivos", MaxFiles))
 	}
 	var kept int64
-	minified, overBudget := 0, 0
+	minified, overBudget, thirdParty := 0, 0, 0
+	rels := make([]string, len(files))
+	for i, f := range files {
+		rels[i] = f.Rel
+	}
+	roots := NodeRoots(rels)
 	inv := &res.Inventory
 	byLang := map[string]*model.LangStat{}
 	for _, f := range files {
@@ -296,6 +401,10 @@ func Run(root string) (Result, error) {
 			inv.Helm = append(inv.Helm, f.Rel)
 		case lower == "codeowners":
 			inv.CodeOwners = append(inv.CodeOwners, ParseCodeOwners(b)...)
+		}
+		if ThirdParty(f.Rel, b, roots) {
+			thirdParty++
+			continue // a copied library or a bundle: not the product's code
 		}
 		ext := strings.ToLower(filepath.Ext(base))
 		if ext == ".proto" {
@@ -343,6 +452,9 @@ func Run(root string) (Result, error) {
 	}
 	if minified > 0 {
 		res.Notes = append(res.Notes, fmt.Sprintf("%d archivos minificados, con líneas de más de %d KB o anidados más de %d niveles no se parsearon", minified, MaxLineBytes/1024, MaxNesting))
+	}
+	if thirdParty > 0 {
+		res.Notes = append(res.Notes, fmt.Sprintf("%d archivos de librerías de terceros copiadas en el repo o bundles generados (jQuery, Bootstrap, webpack…) no se analizaron", thirdParty))
 	}
 	if overBudget > 0 {
 		res.Skipped = append(res.Skipped, fmt.Sprintf("%d archivos no se analizaron por superar %d MB de fuentes", overBudget, MaxSourceBytes>>20))
