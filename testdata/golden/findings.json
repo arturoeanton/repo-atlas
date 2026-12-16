@@ -1,0 +1,10 @@
+[
+  "medio no-timeout Cliente HTTP sin timeout configurado. @ api-gateway/internal/routes/admin.go:17",
+  "medio no-timeout Llamada gRPC VoidInvoice sin deadline configurado. @ api-gateway/internal/routes/invoices.go:53",
+  "medio no-timeout Cliente HTTP sin timeout configurado. @ api-gateway/internal/routes/invoices.go:79",
+  "medio consumer-no-dlq Consume factura.emitida sin DLQ ni política de reintentos visible: un mensaje que falla se pierde o bloquea la partición. @ billing-service/Consumers/InvoiceIssuedConsumer.cs:21",
+  "alto dual-write Escribe en BD y publica en Kafka (factura.emitida) sin outbox: riesgo de doble escritura. @ invoices-core/src/main/java/com/acme/invoices/service/InvoiceService.java:57",
+  "alto dual-write Escribe en BD y publica en Kafka (factura.anulada) sin outbox: riesgo de doble escritura. @ invoices-core/src/main/java/com/acme/invoices/service/InvoiceService.java:75",
+  "medio contract-unversioned El paquete acme.invoices no tiene versión (p. ej. acme.invoices.v1): cualquier cambio afecta a todos los consumidores. @ shared-contracts/proto/invoice.proto:3",
+  "medio contract-unversioned El paquete acme.payments no tiene versión (p. ej. acme.payments.v1): cualquier cambio afecta a todos los consumidores. @ shared-contracts/proto/payment.proto:3"
+]

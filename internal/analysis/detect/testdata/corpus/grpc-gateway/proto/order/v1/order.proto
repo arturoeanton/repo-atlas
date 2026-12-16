@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package order.v1;
+
+import "google/api/annotations.proto";
+
+option go_package = "github.com/acme/orders/gen/order/v1;orderv1";
+
+service OrderService {
+  rpc GetOrder(GetOrderRequest) returns (Order) {
+    option (google.api.http) = {
+      get: "/v1/orders/{order_id}"
+    };
+  }
+  rpc CreateOrder(CreateOrderRequest) returns (Order) {
+    option (google.api.http) = {
+      post: "/v1/orders"
+      body: "*"
+    };
+  }
+  rpc ListOrders(ListOrdersRequest) returns (ListOrdersResponse) {
+    option (google.api.http) = {
+      get: "/v1/orders"
+      additional_bindings {
+        get: "/v1/customers/{customer_id}/orders"
+      }
+    };
+  }
+  rpc Ping(PingRequest) returns (PingResponse);
+}
+
+message GetOrderRequest { string order_id = 1; }
+message CreateOrderRequest { string customer_id = 1; }
+message ListOrdersRequest { string customer_id = 1; }
+message ListOrdersResponse { repeated Order orders = 1; }
+message Order { string id = 1; string customer_id = 2; }
+message PingRequest {}
+message PingResponse {}

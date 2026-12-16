@@ -1,0 +1,21 @@
+[
+  "tools [go.work pnpm Turborepo]",
+  "pkg apps/admin @acme/admin apps \"React · Vite\"",
+  "pkg apps/api @acme/api apps \"NestJS\"",
+  "pkg apps/web @acme/web apps \"Next.js 15\"",
+  "pkg libs/go-common github.com/acme/platform/libs/go-common go.work \"Go · módulo\"",
+  "pkg packages/auth @acme/auth packages \"\"",
+  "pkg packages/legacy-utils @acme/legacy-utils packages \"\"",
+  "pkg packages/sdk @acme/sdk packages \"\"",
+  "pkg packages/ui @acme/ui packages \"React\"",
+  "pkg services/notifier github.com/acme/platform/services/notifier go.work \"Go · módulo\"",
+  "pkg services/worker github.com/acme/platform/services/worker go.work \"Go · módulo\"",
+  "edge apps/admin -\u003e packages/auth declared=true imported=true violation=true",
+  "edge apps/admin -\u003e packages/sdk declared=true imported=true violation=false",
+  "edge apps/api -\u003e packages/auth declared=true imported=true violation=false",
+  "edge apps/web -\u003e packages/ui declared=true imported=true violation=false",
+  "edge packages/sdk -\u003e packages/ui declared=true imported=true violation=false",
+  "edge services/notifier -\u003e libs/go-common declared=true imported=true violation=false",
+  "edge services/worker -\u003e libs/go-common declared=true imported=true violation=false",
+  "orphans [packages/legacy-utils] cycles []"
+]

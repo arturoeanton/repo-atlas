@@ -1,0 +1,15 @@
+{
+  "engine": "mongodb",
+  "engines": {"events-archive": "dynamodb", "audit-events": "elasticsearch"},
+  "tables": {
+    "events": {"_id": "pk", "kind": "", "user_email": "", "at": ""},
+    "events-archive": {},
+    "audit-events": {}
+  },
+  "relations": [],
+  "keys": ["session:* nottl", "user:*:profile nottl", "rate:* ttl"],
+  "queries": {"read": 1, "write": 2},
+  "sensitive": [
+    "pii-column events.user_email", "unbounded-write events", "redis-no-ttl session:*"
+  ]
+}

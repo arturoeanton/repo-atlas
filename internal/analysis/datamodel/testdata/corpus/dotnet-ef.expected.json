@@ -1,0 +1,19 @@
+{
+  "engine": "sqlserver",
+  "tables": {
+    "Customers": {"Id": "pk", "Email": "null unique", "Name": "!null", "Address_City": "!null", "Address_Street": "!null"},
+    "sales_orders": {"Id": "pk", "BuyerId": "!null fk=customers.Id", "Notes": "null", "ShippedAt": "null", "Total": "!null"},
+    "OrderTags": {"OrderId": "pk fk=sales_orders.Id", "TagId": "pk fk=tags.Id"},
+    "Tags": {"Id": "pk", "Label": "!null"}
+  },
+  "relations": [
+    "sales_orders.BuyerId->customers.Id N:1",
+    "ordertags.OrderId->sales_orders.Id N:1",
+    "ordertags.TagId->tags.Id N:1"
+  ],
+  "queries": {"read": 2, "write": 3},
+  "sensitive": [
+    "pii-column customers.Email", "pii-column customers.Address_Street",
+    "select-star sales_orders", "unbounded-write sales_orders"
+  ]
+}

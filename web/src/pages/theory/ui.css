@@ -1,0 +1,42 @@
+/* Shared styles for the Teoría / Casos de uso / Métricas pages (values from ./mock). */
+.ra-section { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px 22px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.ra-section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 12px; }
+.ra-section-head h2 { margin: 0; font-size: 17px; line-height: 24px; font-weight: 600; }
+.ra-section-head > span { font-size: 13px; color: var(--text-2); }
+.ra-overline { font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-2); }
+.ra-pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; line-height: 18px; }
+.ra-pill-blue { color: #1E40AF; background: #EEF2FE; }
+.ra-pill-warn { color: #B54708; background: #FFFAEB; }
+.ra-pill-danger { color: #B42318; background: #FEF3F2; }
+.ra-pill-ok { color: #067647; background: #ECFDF3; }
+.ra-pill-neutral { color: #5B6472; background: #F1F3F6; }
+button.ra-pill { border: 0; cursor: pointer; font-family: inherit; }
+button.ra-pill:hover { text-decoration: underline; }
+.ra-split { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+.ra-main { flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
+.ra-aside { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px; }
+.ra-divider { height: 1px; background: var(--border); }
+.ra-num { flex: none; width: 28px; height: 28px; border-radius: 50%; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.ra-input { font: inherit; font-size: 14px; line-height: 20px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 8px; resize: vertical; color: var(--text); background: var(--surface); }
+.ra-note { margin: 0; font-size: 12px; line-height: 18px; color: var(--text-2); }
+
+/* Plain-looking file references (CodeRef keeps the click → source viewer). */
+.ra-path .code-ref { color: var(--text); font-size: 13px; word-break: break-all; }
+.ra-path-sm .code-ref { color: var(--text); font-size: 12px; word-break: break-all; }
+.ra-path-muted .code-ref { color: var(--text-2); font-size: 12px; word-break: break-all; }
+
+/* Table (mock .t) */
+.ra-t { width: 100%; border-collapse: separate; border-spacing: 0; overflow: clip; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); font-size: 14px; }
+.ra-t th, .ra-t td { padding: 14px 16px; border-bottom: 1px solid #EEF0F3; text-align: left; vertical-align: middle; }
+.ra-t thead th { font-size: 12px; font-weight: 600; color: var(--text-2); text-transform: uppercase; letter-spacing: .05em; background: #FAFBFC; padding-top: 10px; padding-bottom: 10px; }
+.ra-t tbody tr:last-child td, .ra-t tbody tr:last-child th { border-bottom: none; }
+.ra-t .r { text-align: right; }
+.ra-t .bad { font-weight: 600; color: var(--danger); }
+.ra-t .na { color: var(--text-2); }
+
+/* Segmented control */
+.ra-seg { display: inline-flex; padding: 3px; background: var(--surface-2); border-radius: 9px; }
+.ra-seg button { height: 32px; padding: 0 12px; border: 0; border-radius: 7px; font-size: 13px; font-weight: 500; cursor: pointer; color: var(--text-2); background: transparent; }
+.ra-seg button[aria-pressed='true'] { font-weight: 600; color: var(--text); background: var(--surface); box-shadow: 0 1px 2px rgba(14, 17, 22, 0.08); }
+.ra-select { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); font-size: 13px; color: var(--text-2); }
+.ra-select select { border: 0; background: transparent; font: inherit; font-size: 13px; font-weight: 600; color: var(--text); outline-offset: 4px; max-width: 220px; }

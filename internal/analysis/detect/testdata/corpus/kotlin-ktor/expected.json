@@ -1,0 +1,14 @@
+{
+ "framework": "Ktor",
+ "endpoints": [
+  {"method": "GET", "route": "/health", "handler": ""},
+  {"method": "GET", "route": "/api/customers", "handler": ""},
+  {"method": "GET", "route": "/api/customers/{id}", "handler": ""},
+  {"method": "POST", "route": "/api/customers", "handler": ""},
+  {"method": "GET", "route": "/api/orders", "handler": ""},
+  {"method": "DELETE", "route": "/api/orders/{id}", "handler": ""}
+ ],
+ "flows": [],
+ "not_endpoints": [],
+ "notes": "Nested route() DSL and an extension function called inside route('/api')."
+}

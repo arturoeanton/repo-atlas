@@ -1,0 +1,14 @@
+{
+ "framework": "Spring (Kotlin)",
+ "endpoints": [
+  {"method": "GET", "route": "/api/accounts/{id}", "handler": "AccountController.get"},
+  {"method": "POST", "route": "/api/accounts", "handler": "AccountController.create"},
+  {"method": "DELETE", "route": "/api/accounts/{id}", "handler": "AccountController.close"}
+ ],
+ "flows": [
+  {"endpoint": "GET /api/accounts/{id}", "steps": ["AccountService.find", "DB"]},
+  {"endpoint": "POST /api/accounts", "steps": ["AccountService.open", "DB"]}
+ ],
+ "not_endpoints": [],
+ "notes": "Kotlin constructor-injected service; Spring Data repository."
+}

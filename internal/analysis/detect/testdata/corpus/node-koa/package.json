@@ -1,0 +1,11 @@
+{
+  "name": "koa-items",
+  "version": "1.0.0",
+  "main": "src/index.js",
+  "dependencies": {
+    "@koa/router": "^12.0.1",
+    "koa": "^2.15.3",
+    "koa-bodyparser": "^4.4.1",
+    "pg": "^8.11.5"
+  }
+}

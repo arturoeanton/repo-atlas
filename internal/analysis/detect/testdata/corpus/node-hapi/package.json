@@ -1,0 +1,11 @@
+{
+  "name": "hapi-books",
+  "version": "2.0.0",
+  "main": "src/server.js",
+  "dependencies": {
+    "@hapi/hapi": "^21.3.9",
+    "@hapi/wreck": "^18.1.0",
+    "pg": "^8.11.5",
+    "sequelize": "^6.37.3"
+  }
+}

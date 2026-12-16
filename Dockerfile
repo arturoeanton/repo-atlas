@@ -1,0 +1,29 @@
+# tree-sitter needs cgo, so the build image has a C toolchain.
+FROM golang:1.27-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api \
+ && CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/worker ./cmd/worker
+
+FROM debian:bookworm-slim AS runtime
+# git: shallow clones and git log. Nothing from analyzed repos is executed.
+# chromium + fonts: the PDF report (headless, offline; see docs/DECISIONS.md).
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl \
+    chromium fonts-inter fonts-dejavu-core \
+ && rm -rf /var/lib/apt/lists/* && useradd -m -u 10001 repoatlas
+# Chrome's sandbox needs user namespaces that Docker's default seccomp
+# profile blocks for a non-root user: the report renderer adds --no-sandbox
+# (the page is our own HTML, rendered offline with every request blocked).
+ENV CHROME_PATH=/usr/bin/chromium CHROME_NO_SANDBOX=true
+WORKDIR /app
+COPY --from=build /out/api /usr/local/bin/api
+COPY --from=build /out/worker /usr/local/bin/worker
+COPY testdata/repos ./testdata/repos
+USER repoatlas
+# Safe defaults for the image: no dev/demo login and APP_SECRET_KEY required
+# (docker-compose.yml overrides APP_ENV=development for local use).
+ENV APP_ENV=production
+EXPOSE 8080

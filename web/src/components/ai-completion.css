@@ -1,0 +1,10 @@
+.aic { display: flex; flex-direction: column; gap: 12px; border-left: 3px solid #6941C6; }
+.aic-head { display: flex; gap: 12px; align-items: flex-start; }
+.aic-ico { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: #F4F0FE; color: #6941C6; }
+.aic-title { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; }
+.aic-sub { margin: 2px 0 0; font-size: 13px; line-height: 19px; color: var(--text-2); }
+.aic-gaps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.aic-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 13px; }
+.aic-done { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid #E4DBFB; background: #FAF8FF; border-radius: var(--radius); font-size: 13px; line-height: 19px; }
+.aic-badge { flex: none; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; color: #fff; background: #6941C6; border-radius: 4px; padding: 2px 5px; }
+.link-btn { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }

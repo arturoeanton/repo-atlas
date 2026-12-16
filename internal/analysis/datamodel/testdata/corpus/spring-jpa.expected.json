@@ -1,0 +1,26 @@
+{
+  "engine": "postgres",
+  "tables": {
+    "customers": {"id": "pk", "created_at": "!null", "email": "!null unique", "full_name": "null", "password_hash": "!null",
+      "phone_verified": "!null", "street": "null", "city": "null", "zip": "null"},
+    "purchase_orders": {"id": "pk", "created_at": "!null", "customer_id": "!null fk=customers.id", "status": "!null", "total": "null"},
+    "order_products": {"order_id": "pk fk=purchase_orders.id", "product_id": "pk fk=product.id"},
+    "product": {"id": "pk", "name": "null", "sku": "!null unique"},
+    "employees": {"id": "pk", "name": "null", "manager_id": "null fk=employees.id"},
+    "order_lines": {"order_id": "pk", "line_no": "pk", "quantity": "!null", "product_id": "null fk=product.id"},
+    "payments": {"id": "pk", "amount": "null", "card_last4": "null", "kind": ""}
+  },
+  "relations": [
+    "purchase_orders.customer_id->customers.id N:1",
+    "order_products.order_id->purchase_orders.id N:1",
+    "order_products.product_id->product.id N:1",
+    "employees.manager_id->employees.id N:1",
+    "order_lines.product_id->product.id N:1"
+  ],
+  "queries": {"read": 4, "write": 3},
+  "sensitive": [
+    "pii-column customers.email", "pii-column customers.full_name", "pii-column customers.street",
+    "secret-column customers.password_hash", "pii-column payments.card_last4",
+    "sql-concat purchase_orders", "select-star customers", "unbounded-write purchase_orders"
+  ]
+}

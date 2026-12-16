@@ -1,0 +1,50 @@
+{
+ "framework": "Flask",
+ "endpoints": [
+  {
+   "method": "GET",
+   "route": "/api/orders/{order_id}",
+   "handler": "order"
+  },
+  {
+   "method": "DELETE",
+   "route": "/api/orders/{order_id}",
+   "handler": "order"
+  },
+  {
+   "method": "GET",
+   "route": "/api/orders",
+   "handler": "list_orders"
+  },
+  {
+   "method": "GET",
+   "route": "/users/{id}",
+   "handler": "UserAPI.get"
+  },
+  {
+   "method": "PUT",
+   "route": "/users/{id}",
+   "handler": "UserAPI.put"
+  }
+ ],
+ "flows": [
+  {
+   "endpoint": "GET /api/orders/{order_id}",
+   "steps": [
+    "get_order",
+    "DB"
+   ]
+  },
+  {
+   "endpoint": "GET /api/orders",
+   "steps": [
+    "list_orders",
+    "DB"
+   ]
+  }
+ ],
+ "not_endpoints": [
+  "POST https://hooks.example.com/api/notify (requests)"
+ ],
+ "notes": "register_blueprint url_prefix overrides the Blueprint's /orders."
+}

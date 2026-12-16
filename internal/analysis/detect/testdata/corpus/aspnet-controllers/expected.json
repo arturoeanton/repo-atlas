@@ -1,0 +1,57 @@
+{
+ "framework": "ASP.NET Core",
+ "endpoints": [
+  {
+   "method": "GET",
+   "route": "/api/Orders",
+   "handler": "OrdersController.GetAll"
+  },
+  {
+   "method": "GET",
+   "route": "/api/Orders/{id}",
+   "handler": "OrdersController.GetById"
+  },
+  {
+   "method": "POST",
+   "route": "/api/Orders",
+   "handler": "OrdersController.Create"
+  },
+  {
+   "method": "DELETE",
+   "route": "/api/Orders/{id}",
+   "handler": "OrdersController.Delete"
+  },
+  {
+   "method": "GET",
+   "route": "/health",
+   "handler": "OrdersController.Health"
+  },
+  {
+   "method": "GET",
+   "route": "/api/v{version}/Invoices",
+   "handler": "InvoicesController.List"
+  }
+ ],
+ "flows": [
+  {
+   "endpoint": "GET /api/Orders",
+   "steps": [
+    "IOrderService.ListAsync",
+    "OrderService.ListAsync",
+    "DB"
+   ]
+  },
+  {
+   "endpoint": "POST /api/Orders",
+   "steps": [
+    "IOrderService.CreateAsync",
+    "OrderService.CreateAsync",
+    "DB"
+   ]
+  }
+ ],
+ "not_endpoints": [
+  "GET https://status.example.com/api/ping (HttpClient)"
+ ],
+ "notes": "[controller] keeps the class name case (Orders). Route on the abstract base class is inherited by InvoicesController. Case-insensitive matching is acceptable for the token."
+}

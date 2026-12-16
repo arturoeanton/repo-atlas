@@ -1,0 +1,18 @@
+{
+  "engine": "mysql",
+  "tables": {
+    "users": {"id": "pk", "email": "!null unique", "displayName": "null", "passwordHash": "!null"},
+    "photo": {"id": "pk", "url": "!null", "views": "!null", "ownerId": "!null fk=users.id"},
+    "role": {"id": "pk", "name": "!null unique"},
+    "user_roles": {"usersId": "pk fk=users.id", "roleId": "pk fk=role.id"}
+  },
+  "relations": [
+    "photo.ownerId->users.id N:1",
+    "user_roles.usersId->users.id N:1",
+    "user_roles.roleId->role.id N:1"
+  ],
+  "queries": {"read": 2, "write": 1},
+  "sensitive": [
+    "pii-column users.email", "secret-column users.passwordHash", "sql-concat users"
+  ]
+}

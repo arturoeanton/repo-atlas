@@ -1,0 +1,247 @@
+package ai
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+// LMStudio talks to LM Studio's OpenAI-compatible server (default
+// http://localhost:1234). It uses native tool calling and falls back to the
+// JSON protocol when the loaded model ignores tools.
+type LMStudio struct {
+	url, model string
+	http       *http.Client
+	mu         sync.Mutex
+	resolved   string
+}
+
+// NewLMStudio configures the LM Studio provider.
+func NewLMStudio(c Config) *LMStudio {
+	u := c.LMStudioURL
+	if u == "" {
+		u = "http://localhost:1234"
+	}
+	return &LMStudio{url: strings.TrimRight(u, "/"), model: c.LMStudioModel, http: &http.Client{Timeout: 5 * time.Minute}}
+}
+
+func (l *LMStudio) Name() string { return "lmstudio" }
+func (l *LMStudio) Model() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.resolved != "" {
+		return l.resolved
+	}
+	return l.model
+}
+
+// Check finds a usable model: LMSTUDIO_MODEL, or the first loaded LLM.
+func (l *LMStudio) Check(ctx context.Context) error {
+	m, err := l.pickModel(ctx)
+	if err != nil {
+		return err
+	}
+	l.mu.Lock()
+	l.resolved = m
+	l.mu.Unlock()
+	return nil
+}
+
+func (l *LMStudio) pickModel(ctx context.Context) (string, error) {
+	// LM Studio's native API tells which models are loaded.
+	var native struct {
+		Data []struct {
+			ID    string `json:"id"`
+			Type  string `json:"type"`
+			State string `json:"state"`
+		} `json:"data"`
+	}
+	if err := l.get(ctx, "/api/v0/models", &native); err == nil {
+		var loaded, any []string
+		for _, m := range native.Data {
+			if m.Type == "embeddings" {
+				continue
+			}
+			if l.model != "" && m.ID == l.model {
+				return m.ID, nil
+			}
+			if m.State == "loaded" {
+				loaded = append(loaded, m.ID)
+			}
+			any = append(any, m.ID)
+		}
+		if l.model != "" {
+			return "", fmt.Errorf("LM Studio no tiene el modelo %s", l.model)
+		}
+		if len(loaded) > 0 {
+			return loaded[0], nil
+		}
+		if len(any) > 0 {
+			return "", errors.New("LM Studio no tiene ningún modelo cargado")
+		}
+		return "", errors.New("LM Studio no tiene modelos")
+	}
+	var oai struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := l.get(ctx, "/v1/models", &oai); err != nil {
+		return "", fmt.Errorf("LM Studio no responde en %s", l.url)
+	}
+	for _, m := range oai.Data {
+		if l.model == "" || m.ID == l.model {
+			if !strings.Contains(m.ID, "embed") {
+				return m.ID, nil
+			}
+		}
+	}
+	return "", errors.New("LM Studio no tiene un modelo de chat disponible")
+}
+
+func (l *LMStudio) get(ctx context.Context, path string, out any) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, l.url+path, nil)
+	resp, err := l.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
+}
+
+type oaiMsg struct {
+	Role       string        `json:"role"`
+	Content    string        `json:"content"`
+	ToolCalls  []oaiToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string        `json:"tool_call_id,omitempty"`
+	Name       string        `json:"name,omitempty"`
+}
+
+type oaiToolCall struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+func (l *LMStudio) complete(ctx context.Context, body map[string]any) (oaiMsg, error) {
+	if l.Model() == "" {
+		if err := l.Check(ctx); err != nil {
+			return oaiMsg{}, err
+		}
+	}
+	body["model"] = l.Model()
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, l.url+"/v1/chat/completions", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := l.http.Do(req)
+	if err != nil {
+		return oaiMsg{}, fmt.Errorf("LM Studio: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if resp.StatusCode != http.StatusOK {
+		return oaiMsg{}, fmt.Errorf("LM Studio HTTP %d: %s", resp.StatusCode, trunc(firstLine(string(data)), 300))
+	}
+	var out struct {
+		Choices []struct {
+			Message oaiMsg `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil || len(out.Choices) == 0 {
+		return oaiMsg{}, errors.New("LM Studio devolvió una respuesta vacía")
+	}
+	m := out.Choices[0].Message
+	m.Content = stripThinking(m.Content)
+	return m, nil
+}
+
+// stripThinking removes <think>…</think> blocks some local models emit.
+func stripThinking(s string) string {
+	for {
+		i := strings.Index(s, "<think>")
+		if i < 0 {
+			break
+		}
+		j := strings.Index(s[i:], "</think>")
+		if j < 0 {
+			s = s[:i]
+			break
+		}
+		s = s[:i] + s[i+j+len("</think>"):]
+	}
+	return strings.TrimSpace(s)
+}
+
+func (l *LMStudio) Chat(ctx context.Context, system string, msgs []Message, tools []ToolDef) (Reply, error) {
+	om := []oaiMsg{{Role: "system", Content: system}}
+	for _, m := range msgs {
+		x := oaiMsg{Role: m.Role, Content: m.Content, ToolCallID: m.ToolCallID, Name: m.Name}
+		for _, tc := range m.ToolCalls {
+			c := oaiToolCall{ID: tc.ID, Type: "function"}
+			c.Function.Name, c.Function.Arguments = tc.Name, string(orEmptyObj(tc.Args))
+			x.ToolCalls = append(x.ToolCalls, c)
+		}
+		om = append(om, x)
+	}
+	body := map[string]any{"messages": om, "temperature": 0.2}
+	if len(tools) > 0 {
+		var ts []map[string]any
+		for _, t := range tools {
+			ts = append(ts, map[string]any{"type": "function", "function": map[string]any{"name": t.Name, "description": t.Description, "parameters": t.Parameters}})
+		}
+		body["tools"] = ts
+	}
+	m, err := l.complete(ctx, body)
+	if err != nil {
+		return Reply{}, err
+	}
+	r := Reply{Text: m.Content}
+	for _, tc := range m.ToolCalls {
+		r.ToolCalls = append(r.ToolCalls, ToolCall{ID: tc.ID, Name: tc.Function.Name, Args: json.RawMessage(orDefault(tc.Function.Arguments, "{}"))})
+	}
+	// Models without native tool calling may still answer with the JSON protocol.
+	if len(r.ToolCalls) == 0 && len(tools) > 0 && strings.Contains(r.Text, `"action"`) {
+		return parseProtoReply(r.Text, len(msgs)), nil
+	}
+	return r, nil
+}
+
+func orDefault(s, d string) string {
+	if strings.TrimSpace(s) == "" {
+		return d
+	}
+	return s
+}
+
+func (l *LMStudio) JSON(ctx context.Context, system, prompt string, schema map[string]any) (json.RawMessage, error) {
+	body := map[string]any{
+		"messages":    []oaiMsg{{Role: "system", Content: system}, {Role: "user", Content: prompt + "\n\nResponde solo con el objeto JSON."}},
+		"temperature": 0.2,
+	}
+	if schema != nil {
+		body["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "respuesta", "strict": false, "schema": schema}}
+	}
+	m, err := l.complete(ctx, body)
+	if err != nil && schema != nil {
+		// Older LM Studio builds reject response_format: retry without it.
+		delete(body, "response_format")
+		m, err = l.complete(ctx, body)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return ExtractJSON(m.Content)
+}

@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: invoices-core
+spec:
+  ports:
+    - name: grpc
+      port: 9090

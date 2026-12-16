@@ -1,0 +1,18 @@
+{
+  "engine": "postgres",
+  "tables": {
+    "app_users": {"id": "pk", "email": "!null unique", "firstName": "null", "lastName": "null", "createdAt": "!null", "updatedAt": "!null"},
+    "Projects": {"id": "pk", "title": "!null", "budget": "null", "ownerId": "null fk=app_users.id", "createdAt": "!null", "updatedAt": "!null"},
+    "Groups": {"id": "pk", "name": "null unique"},
+    "UserGroups": {"UserId": "pk fk=app_users.id", "GroupId": "pk fk=groups.id"}
+  },
+  "relations": [
+    "projects.ownerId->app_users.id N:1",
+    "usergroups.UserId->app_users.id N:1",
+    "usergroups.GroupId->groups.id N:1"
+  ],
+  "queries": {"read": 2, "write": 1},
+  "sensitive": [
+    "pii-column app_users.email", "pii-column app_users.firstName", "pii-column app_users.lastName", "sql-concat app_users"
+  ]
+}

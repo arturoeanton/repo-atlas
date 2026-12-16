@@ -1,0 +1,23 @@
+{
+  "engine": "postgres",
+  "tables": {
+    "users": {"id": "pk", "email": "!null unique", "name": "null", "role": "!null", "created_at": "!null"},
+    "profiles": {"id": "pk", "bio": "!null", "user_id": "!null unique fk=users.id"},
+    "posts": {"id": "pk", "title": "!null", "content": "null", "published": "!null", "author_id": "!null fk=users.id"},
+    "Category": {"id": "pk", "name": "!null unique"},
+    "_CategoryToPost": {"A": "!null fk=category.id", "B": "!null fk=posts.id"},
+    "Follows": {"followerId": "pk fk=users.id", "followingId": "pk fk=users.id"}
+  },
+  "relations": [
+    "profiles.user_id->users.id 1:1",
+    "posts.author_id->users.id N:1",
+    "_categorytopost.a->category.id N:1",
+    "_categorytopost.b->posts.id N:1",
+    "follows.followerid->users.id N:1",
+    "follows.followingid->users.id N:1"
+  ],
+  "queries": {"read": 3, "write": 1},
+  "sensitive": [
+    "pii-column users.email", "sql-concat users"
+  ]
+}

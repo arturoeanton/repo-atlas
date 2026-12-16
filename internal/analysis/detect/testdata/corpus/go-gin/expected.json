@@ -1,0 +1,32 @@
+{
+  "framework": "gin",
+  "endpoints": [
+    {"method": "GET", "route": "/health", "handler": "health"},
+    {"method": "GET", "route": "/api/v1/users", "handler": "UserHandler.List"},
+    {"method": "GET", "route": "/api/v1/users/{id}", "handler": "UserHandler.Get"},
+    {"method": "POST", "route": "/api/v1/users", "handler": "UserHandler.Create"},
+    {"method": "PUT", "route": "/api/v1/users/{id}", "handler": "UserHandler.Update"},
+    {"method": "GET", "route": "/api/v1/products", "handler": "ProductHandler.List"},
+    {"method": "GET", "route": "/api/v1/products/{id}", "handler": "ProductHandler.Get"},
+    {"method": "POST", "route": "/api/v1/products", "handler": "ProductHandler.Create"},
+    {"method": "DELETE", "route": "/api/v1/products/{id}", "handler": "ProductHandler.Delete"},
+    {"method": "GET", "route": "/api/v1/categories", "handler": "CategoryHandler.List"},
+    {"method": "GET", "route": "/api/v1/categories/{id}", "handler": "CategoryHandler.Get"},
+    {"method": "POST", "route": "/api/v1/categories", "handler": "CategoryHandler.Create"},
+    {"method": "DELETE", "route": "/api/v1/categories/{id}", "handler": "CategoryHandler.Delete"},
+    {"method": "ANY", "route": "/admin/cache/flush", "handler": "flushCache"}
+  ],
+  "flows": [
+    {"endpoint": "GET /api/v1/users/{id}", "steps": ["UserService.Get", "UserRepository.FindByID", "DB"]},
+    {"endpoint": "POST /api/v1/users", "steps": ["UserService.Register", "UserRepository.Create", "DB"]},
+    {"endpoint": "POST /api/v1/products", "steps": ["ProductService.Create", "CategoryRepository.FindByID", "DB", "ProductRepository.Create", "DB"]},
+    {"endpoint": "DELETE /api/v1/categories/{id}", "steps": ["CategoryRepository.Delete", "DB"]}
+  ],
+  "not_endpoints": [
+    "GET /test/protected (registered only in internal/api/router_test.go)",
+    "DELETE /api/v1/users/{id} (commented out in router.go)",
+    "GET /{id}, GET \"\" etc. inside registerCRUD without a concrete prefix (the helper body itself is not a route; only its two call sites are)",
+    "authMW / gin.BasicAuth (middleware arguments, not handlers)"
+  ],
+  "notes": "Groups compose: r.Group(\"/api/v1\") -> v1.Group(\"/users\"); GET \"\" on a group is the bare group path. users.GET(\"/:id\", authMW(), uh.Get): the LAST handler arg is the handler, earlier ones are middleware. registerCRUD(g, path, h CRUDHandler) is called twice (/products with *ProductHandler, /categories with *CategoryHandler); endpoints are per call site and the handler is the concrete type's method (interface dispatch resolved by the argument type at the call site). The {...} block after v1 is just a Go scope block. admin.Any registers every HTTP verb -> ANY. Free function handlers are written by name (health, flushCache)."
+}

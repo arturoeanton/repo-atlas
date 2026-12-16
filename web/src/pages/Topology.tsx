@@ -1,0 +1,158 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useParams, useSearchParams } from 'react-router-dom'
+import type { Edge, Node } from '@xyflow/react'
+import { useFlows, useTopology } from '../api/client'
+import type { GraphEdge, GraphNode, Topology, WorkspaceInfo } from '../api/types'
+import { WorkspaceLayout } from '../components/WorkspaceLayout'
+import { useHighlights } from '../components/Highlight'
+import { EDGE_COLORS, GraphCanvas, makeEdge, type CardData } from '../components/graph/GraphCanvas'
+import type { Layout } from '../components/graph/layout'
+import { HighlightLegend, LineLegend } from '../components/graph/parts'
+import { langColor } from '../lib'
+import { drawEnds, layoutTopology, NODE_H, NODE_W } from './topology/layoutTopology'
+import { EdgeInspector, NodeInspector } from './topology/TopologyInspector'
+import { Loading, QueryError } from '../components/Status'
+
+type Selection = { type: 'node' | 'edge'; id: string }
+
+/** Default selection: the node with most findings, else the first repo. */
+export function defaultNode(t: Topology): string | undefined {
+  let best: GraphNode | undefined
+  for (const n of t.nodes) if ((n.findings?.length ?? 0) > (best?.findings?.length ?? 0)) best = n
+  return (best ?? t.nodes.find((n) => n.kind === 'repo') ?? t.nodes[0])?.id
+}
+
+function edgeAria(e: GraphEdge, name: (id: string) => string): string {
+  const from = name(e.from)
+  const to = name(e.to)
+  if (e.kind === 'dep') return `${from} importa contratos de ${to}`
+  if (e.kind === 'async') return e.from.startsWith('infra:') ? `${to} consume ${e.label} desde ${from}` : `${from} publica en ${to}`
+  return `De ${from} a ${to}${e.protocol ? ` por ${e.protocol}` : ''}`
+}
+
+function TopologyView({ slug, ws, selection, onSelect }: { slug: string; ws: WorkspaceInfo & { result_id: number }; selection?: Selection; onSelect: (s: Selection) => void }) {
+  const topo = useTopology(slug, ws.result_id)
+  const flows = useFlows(slug, ws.result_id)
+  const { highlights, roleOf, setHighlights } = useHighlights()
+  const [layout, setLayout] = useState<Layout | null>(null)
+  const [layoutErr, setLayoutErr] = useState('')
+  const data = topo.data
+
+  useEffect(() => {
+    if (!data) return
+    let alive = true
+    layoutTopology(data).then((l) => alive && setLayout(l)).catch((e: Error) => alive && setLayoutErr(e.message))
+    return () => { alive = false }
+  }, [data])
+
+  useEffect(() => {
+    if (data && !selection) {
+      const id = defaultNode(data)
+      if (id) onSelect({ type: 'node', id })
+    }
+  }, [data, selection, onSelect])
+
+  const byId = useMemo(() => new Map((data?.nodes ?? []).map((n) => [n.id, n])), [data])
+  const hlCount = useMemo(() => new Set(highlights.flatMap((h) => h.ids)).size, [highlights])
+  const hasHL = hlCount > 0
+  const selNodeId = selection?.type === 'node' ? selection.id : undefined
+  const selEdgeId = selection?.type === 'edge' ? selection.id : undefined
+  const lastNode = useLastNode(selNodeId)
+  const boxes = layout?.boxes
+
+  const nodes = useMemo<Node[]>(() => {
+    if (!data || !boxes) return []
+    return data.nodes.map((n) => {
+      const b = boxes.get(n.id) ?? { x: 0, y: 0, w: NODE_W, h: NODE_H }
+      const role = roleOf(n.id)
+      const d: CardData = {
+        label: n.label, subtitle: n.subtitle, color: n.kind === 'infra' ? '#98A2B3' : langColor(n.lang), infra: n.kind === 'infra',
+        selected: n.id === selNodeId, role, dimmed: hasHL && !role, w: NODE_W, h: NODE_H,
+      }
+      return { id: n.id, type: 'card', position: { x: b.x, y: b.y }, data: d, width: NODE_W, height: NODE_H, ariaLabel: `${n.label}${n.subtitle ? `, ${n.subtitle}` : ''}${n.findings?.length ? `, ${n.findings.length} hallazgos` : ''}` }
+    })
+  }, [data, boxes, roleOf, hasHL, selNodeId])
+
+  const edges = useMemo<Edge[]>(() => {
+    if (!data || !boxes) return []
+    const name = (id: string) => byId.get(id)?.label ?? id
+    const labeledLibs = new Set<string>()
+    return data.edges.filter((e) => byId.has(e.from) && byId.has(e.to)).map((e) => {
+      const [source, target] = drawEnds(e)
+      // One "importa .proto" per library is enough; the rest would pile up around it.
+      let label: string | undefined = e.label
+      if (e.kind === 'dep') { if (labeledLibs.has(`${source}|${e.label}`)) label = undefined; labeledLibs.add(`${source}|${e.label}`) }
+      return makeEdge({
+        id: e.id, source, target, boxes, route: layout?.routes.get(e.id), look: e.kind, label,
+        mono: e.kind === 'async' && !!e.topics?.includes(e.label),
+        ariaLabel: edgeAria(e, name), selected: e.id === selEdgeId,
+        dimmed: hasHL && !(roleOf(e.from) && roleOf(e.to)),
+      })
+    })
+  }, [data, boxes, layout, byId, roleOf, hasHL, selEdgeId])
+
+  const selectNode = useCallback((id: string) => onSelect({ type: 'node', id }), [onSelect])
+  const selectEdge = useCallback((id: string) => onSelect({ type: 'edge', id }), [onSelect])
+
+  if (topo.isError) return <QueryError error={topo.error} onRetry={() => void topo.refetch()} what="la topología" />
+  if (!data) return <Loading label="Cargando topología…" />
+  if (!data.nodes.length) return <div className="card empty">El análisis no encontró servicios ni conexiones entre los repos de este workspace.</div>
+
+  const selNode = selNodeId ? byId.get(selNodeId) : undefined
+  const selEdge = selEdgeId ? data.edges.find((e) => e.id === selEdgeId) : undefined
+  return (
+    <div className="gv-split">
+      <section className="gv-card" aria-label="Topología entre repos">
+        <div className="gv-card-head">
+          <div className="gv-card-title">
+            <h2>Topología entre repos</h2>
+            <span>{hasHL ? `${hlCount} ${hlCount === 1 ? 'nodo resaltado' : 'nodos resaltados'} por el agente` : `${data.nodes.length} nodos · ${data.edges.length} conexiones`}</span>
+          </div>
+          {hasHL ? <HighlightLegend onClear={() => setHighlights([])} /> : (
+            <div className="gv-legend">
+              <LineLegend color={EDGE_COLORS.sync}>Síncrono</LineLegend>
+              <LineLegend color={EDGE_COLORS.async}>Asíncrono</LineLegend>
+              <LineLegend color={EDGE_COLORS.dep} dashed>Dependencia de código</LineLegend>
+            </div>
+          )}
+        </div>
+        {layoutErr && <div className="error-box" style={{ margin: 16 }}>No se pudo calcular el diagrama: {layoutErr}</div>}
+        {boxes ? <GraphCanvas nodes={nodes} edges={edges} label="Mapa de nodos y conexiones" onSelectNode={selectNode} onSelectEdge={selectEdge} />
+          : !layoutErr && <div className="gv-canvas empty" style={{ height: 540 }}>Calculando diagrama…</div>}
+      </section>
+      {selEdge
+        ? <EdgeInspector edge={selEdge} nodes={byId} slug={slug} ws={ws} flows={flows.data} onBack={() => onSelect({ type: 'node', id: lastNode ?? selEdge.from })} />
+        : selNode && <NodeInspector node={selNode} slug={slug} ws={ws} flows={flows.data} />}
+    </div>
+  )
+}
+
+/** Remembers the last selected node (to come back from an edge). */
+function useLastNode(id?: string) {
+  const [last, setLast] = useState(id)
+  useEffect(() => { if (id) setLast(id) }, [id])
+  return id ?? last
+}
+
+export default function TopologyPage() {
+  const { workspace = '' } = useParams()
+  // Selection lives in the URL: ?node=<id> or ?edge=<id> (deep links, back button).
+  const [sp, setSp] = useSearchParams()
+  const selection = useMemo<Selection | undefined>(() => {
+    const e = sp.get('edge'); const n = sp.get('node')
+    return e ? { type: 'edge', id: e } : n ? { type: 'node', id: n } : undefined
+  }, [sp])
+  const onSelect = useCallback((s: Selection) => {
+    setSp((p) => {
+      if (p.get(s.type) === s.id) return p
+      const n = new URLSearchParams(p)
+      n.delete('node'); n.delete('edge'); n.set(s.type, s.id)
+      return n
+    }, { replace: !(sp.has('node') || sp.has('edge')) })
+  }, [setSp, sp])
+  return (
+    <WorkspaceLayout title="Mapa de arquitectura" exportView={{ view: 'topology' }} agent={{ view: 'topology', node: selection?.type === 'node' ? selection.id : undefined, onSelectNode: (id) => onSelect({ type: 'node', id }) }}>
+      {(ws) => <TopologyView key={ws.result_id} slug={workspace} ws={ws} selection={selection} onSelect={onSelect} />}
+    </WorkspaceLayout>
+  )
+}

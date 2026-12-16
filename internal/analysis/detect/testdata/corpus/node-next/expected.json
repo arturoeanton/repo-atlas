@@ -1,0 +1,25 @@
+{
+  "framework": "nextjs",
+  "endpoints": [
+    {"method": "GET", "route": "/api/users", "handler": "GET"},
+    {"method": "POST", "route": "/api/users", "handler": "POST"},
+    {"method": "GET", "route": "/api/users/{id}", "handler": "GET"},
+    {"method": "DELETE", "route": "/api/users/{id}", "handler": "DELETE"},
+    {"method": "GET", "route": "/api/stats", "handler": "GET"},
+    {"method": "GET", "route": "/api/health", "handler": "GET"},
+    {"method": "ANY", "route": "/api/legacy/{slug}", "handler": "handler"}
+  ],
+  "flows": [
+    {"endpoint": "GET /api/users", "steps": ["DB"]},
+    {"endpoint": "GET /api/users/{id}", "steps": ["getUserById", "DB"]},
+    {"endpoint": "DELETE /api/users/{id}", "steps": ["deleteUser", "DB"]},
+    {"endpoint": "GET /api/stats", "steps": ["DB"]}
+  ],
+  "not_endpoints": [
+    "/dashboard (app/dashboard/page.tsx is a UI page, not an API route)",
+    "middleware.ts (matcher '/api/:path*' is middleware config, not an endpoint)",
+    "GET /api/users via fetch in page.tsx (client call)",
+    "/users/{id} (<Link href>, frontend navigation)"
+  ],
+  "notes": "App Router: each exported HTTP-verb function (GET/POST/DELETE...) in app/**/route.ts is an endpoint; handler name is the exported verb. `export const GET = async () => ...` (arrow const) counts too. Route group folder (admin) is stripped from the URL -> /api/stats. Dynamic segment [id] -> {id}. Pages Router pages/api/legacy/[slug].ts default export accepts every method -> ANY, handler 'handler'. Non-verb exports (dynamic, runtime, config) are not endpoints. Next auto-implements HEAD/OPTIONS - not listed. Prisma calls (prisma.user.findMany/create/findUnique/delete/count) = DB."
+}

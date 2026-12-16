@@ -1,0 +1,24 @@
+{
+  "framework": "nestjs",
+  "endpoints": [
+    {"method": "GET", "route": "/api/v1/cats", "handler": "CatsController.findAll"},
+    {"method": "GET", "route": "/api/v1/cats/{id}", "handler": "CatsController.findOne"},
+    {"method": "POST", "route": "/api/v1/cats", "handler": "CatsController.create"},
+    {"method": "GET", "route": "/api/v2/dogs", "handler": "DogsController.findAll"},
+    {"method": "PUT", "route": "/api/dogs/{id}", "handler": "DogsController.update"},
+    {"method": "DELETE", "route": "/api/v1/dogs/{id}", "handler": "DogsController.remove"},
+    {"method": "DELETE", "route": "/api/v2/dogs/{id}", "handler": "DogsController.remove"},
+    {"method": "GET", "route": "/health", "handler": "HealthController.check"}
+  ],
+  "flows": [
+    {"endpoint": "GET /api/v1/cats/{id}", "steps": ["CatsService.findOne", "DB"]},
+    {"endpoint": "POST /api/v1/cats", "steps": ["CatsService.create", "DB"]},
+    {"endpoint": "GET /api/v1/cats", "steps": ["CatsService.findAll", "DB"]},
+    {"endpoint": "PUT /api/dogs/{id}", "steps": ["DogsService.update"]}
+  ],
+  "not_endpoints": [
+    "DELETE /api/v1/cats/{id} (commented out in CatsController)",
+    "AuthGuard.canActivate (guard, not a route)"
+  ],
+  "notes": "Global prefix 'api' with exclude ['health'] -> HealthController is served at /health (no prefix). URI versioning is enabled WITHOUT defaultVersion: controller-level version '1' gives /api/v1/cats; method-level @Version('2') on DogsController.findAll gives /api/v2/dogs; DogsController.update has no version so it is served unversioned at /api/dogs/{id}; @Version(['1','2']) on remove registers the route under both /api/v1/dogs/{id} and /api/v2/dogs/{id}. Decorators are stacked (@Post @UseGuards @HttpCode / @Version before @Get) - order does not matter. Dogs flow is in-memory (Map), so NO DB step there; Cats use a TypeORM Repository<Cat> injected via @InjectRepository (repo.find/findOneBy/create/save = DB)."
+}

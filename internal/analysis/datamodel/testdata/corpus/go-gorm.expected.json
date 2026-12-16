@@ -1,0 +1,28 @@
+{
+  "engine": "postgres",
+  "tables": {
+    "users": {"id": "pk", "created_at": "null", "updated_at": "null", "deleted_at": "null", "email": "!null unique", "name": "null",
+      "password_hash": "!null", "manager_id": "null fk=users.id"},
+    "profiles": {"id": "pk", "user_id": "null unique fk=users.id", "bio": "null", "phone": "null", "phone_verified": "null"},
+    "languages": {"id": "pk", "code": "null unique"},
+    "user_languages": {"user_id": "pk fk=users.id", "language_id": "pk fk=languages.id"},
+    "orders": {"id": "pk", "user_id": "!null fk=users.id", "total": "null", "status": "null", "notes": "null", "paid_at": "null"},
+    "billing_invoices": {"invoice_no": "pk", "order_id": "null fk=orders.id"},
+    "audit_log": {"id": "pk", "user_id": "null fk=users.id", "event": "!null", "created_at": "!null", "ip_address": "null"},
+    "feature_flags": {"Key": "pk", "enabled": "!null"}
+  },
+  "relations": [
+    "users.manager_id->users.id N:1",
+    "profiles.user_id->users.id 1:1",
+    "user_languages.user_id->users.id N:1",
+    "user_languages.language_id->languages.id N:1",
+    "orders.user_id->users.id N:1",
+    "billing_invoices.order_id->orders.id N:1",
+    "audit_log.user_id->users.id N:1"
+  ],
+  "queries": {"read": 3, "write": 4},
+  "sensitive": [
+    "pii-column users.email", "secret-column users.password_hash", "pii-column profiles.phone", "pii-column audit_log.ip_address",
+    "select-star orders", "unbounded-write audit_log"
+  ]
+}

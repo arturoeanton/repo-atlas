@@ -1,0 +1,1 @@
+{"name": "gallery", "dependencies": {"typeorm": "^0.3.19", "mysql2": "^3.7.0", "reflect-metadata": "^0.2.1"}}

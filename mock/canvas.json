@@ -1,0 +1,118 @@
+{
+  "artboards": [
+    {
+      "file": "Main.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "1 · Login con GitHub / gh CLI",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    {
+      "file": "Repos.dc.html",
+      "x": 1520,
+      "y": 0,
+      "w": 1440,
+      "h": 1000,
+      "title": "2 · Repositorios",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    {
+      "file": "Topology.dc.html",
+      "x": 0,
+      "y": 1120,
+      "w": 1440,
+      "h": 1120,
+      "title": "3 · Topología entre repos",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    {
+      "file": "Monorepo.dc.html",
+      "x": 1520,
+      "y": 1120,
+      "w": 1440,
+      "h": 960,
+      "title": "4 · Monorepo",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    {
+      "file": "Sequence.dc.html",
+      "x": 0,
+      "y": 2360,
+      "w": 1440,
+      "h": 1000,
+      "title": "5 · Diagrama de secuencia",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    {
+      "file": "State.dc.html",
+      "x": 1520,
+      "y": 2360,
+      "w": 1440,
+      "h": 880,
+      "title": "6 · Diagrama de estados",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    {
+      "file": "Theory.dc.html",
+      "x": 3040,
+      "y": 0,
+      "w": 1440,
+      "h": 2080,
+      "title": "7 · Teoría del sistema",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    {
+      "file": "UseCases.dc.html",
+      "x": 3040,
+      "y": 2200,
+      "w": 1440,
+      "h": 1720,
+      "title": "8 · Casos de uso y troubleshooting",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    {
+      "file": "Metrics.dc.html",
+      "x": 3040,
+      "y": 4040,
+      "w": 1440,
+      "h": 1460,
+      "title": "9 · Métricas de ingeniería",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    {
+      "file": "Agent.dc.html",
+      "x": 4560,
+      "y": 0,
+      "w": 1440,
+      "h": 1460,
+      "title": "10 · Agente de arquitectura (en Topología)",
+      "expand": "fill",
+      "is_interactive": true
+    }
+  ],
+  "annotations": [
+    {
+      "id": "title",
+      "x": 0,
+      "y": -300,
+      "w": 240,
+      "maxW": 6000,
+      "text": "RepoAtlas · auditoría de arquitectura para GitHub",
+      "kind": "title1"
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  }
+}

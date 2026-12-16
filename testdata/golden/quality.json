@@ -1,0 +1,17 @@
+[
+  "SUMMARY total=9 alto=0 medio=3 bajo=6 score=84",
+  "CAT bug 1",
+  "CAT error-handling 3",
+  "CAT resource 1",
+  "CAT performance 2",
+  "CAT smell 2",
+  "medio alta error-handling/empty-catch except que solo hace pass fn=safe_score @ ml-scoring/app/score.py:30 | except:",
+  "medio media resource/unclosed-resource Respuesta HTTP «resp» sin cerrar en la función fn=reindex @ api-gateway/internal/routes/admin.go:17 | resp, err := http.Post(target, \"application/json\", r.Body)",
+  "medio baja performance/n-plus-one Llamada que consulta la base (risk_score) dentro de un bucle fn=recalculate_all @ ml-scoring/app/score.py:22 | risk_score(cid)",
+  "bajo alta performance/n-plus-one Escritura a la base por cada vuelta del bucle fn=InvoiceRepairJob.reopenBroken @ invoices-core/src/main/java/com/acme/invoices/jobs/InvoiceRepairJob.java:24 | repository.save(invoice);",
+  "bajo alta error-handling/bare-except except sin tipo fn=safe_score @ ml-scoring/app/score.py:30 | except:",
+  "bajo media error-handling/ignored-error Error descartado con _ fn=reindex @ api-gateway/internal/routes/admin.go:22 | body, _ := io.ReadAll(resp.Body)",
+  "bajo media smell/debug-print Print de depuración en código de producción fn= @ platform-monorepo/apps/admin/src/main.tsx:5 | console.log(client, readSession());",
+  "bajo media smell/debug-print Print de depuración en código de producción fn=InvoiceNotes @ web-portal/src/components/InvoiceNotes.tsx:4 | console.log(\"notas de factura\", notesHtml);",
+  "bajo media bug/loose-equality Comparación con == / != contra null, 0 o '' fn=InvoiceNotes @ web-portal/src/components/InvoiceNotes.tsx:5 | if (notesHtml == null) return null;"
+]

@@ -1,0 +1,484 @@
+// Package model holds the serializable types produced by the analysis
+// pipeline. Every stage reads and writes these types so the results can be
+// stored as JSON (versioned by repo and commit) and served to the UI as-is.
+package model
+
+// Evidence points at the code that justifies a node, edge, step or finding.
+type Evidence struct {
+	Repo    string `json:"repo"`
+	Path    string `json:"path"`
+	Line    int    `json:"line,omitempty"`
+	LineEnd int    `json:"line_end,omitempty"`
+	Snippet string `json:"snippet,omitempty"`
+}
+
+// Confidence levels used across the graph and flows.
+const (
+	ConfHigh   = "alta"
+	ConfMedium = "media"
+	ConfLow    = "baja"
+)
+
+// Severity levels used by findings and alerts.
+const (
+	SevHigh   = "alto"
+	SevMedium = "medio"
+	SevLow    = "bajo"
+)
+
+// LangStat is the line count of one language in a repo.
+type LangStat struct {
+	Name  string  `json:"name"`
+	Files int     `json:"files"`
+	Lines int     `json:"lines"`
+	Pct   float64 `json:"pct"`
+}
+
+// OwnerRule is one CODEOWNERS line.
+type OwnerRule struct {
+	Pattern string   `json:"pattern"`
+	Owners  []string `json:"owners"`
+}
+
+// Inventory is stage 1: languages, manifests and deployment descriptors.
+type Inventory struct {
+	Languages   []LangStat  `json:"languages"`
+	TotalLines  int         `json:"total_lines"`
+	TotalFiles  int         `json:"total_files"`
+	Manifests   []string    `json:"manifests"`
+	Dockerfiles []string    `json:"dockerfiles"`
+	Compose     []string    `json:"compose"`
+	K8s         []string    `json:"k8s"`
+	Helm        []string    `json:"helm"`
+	Protos      []string    `json:"protos"`
+	OpenAPI     []string    `json:"openapi"`
+	CodeOwners  []OwnerRule `json:"codeowners"`
+	Frameworks  []string    `json:"frameworks"`
+	Runtime     string      `json:"runtime,omitempty"` // e.g. "Java 21", ".NET 8"
+}
+
+// Repo kinds detected in stage 2.
+const (
+	KindMonorepo    = "monorepo"
+	KindService     = "service"
+	KindFrontend    = "frontend"
+	KindLibrary     = "library"
+	KindApplication = "application"
+)
+
+// RepoType is stage 2.
+type RepoType struct {
+	Kind      string   `json:"kind"`
+	Reason    string   `json:"reason"`
+	Workspace []string `json:"workspace,omitempty"`
+}
+
+// Arg is a call, annotation or decorator argument reduced to what the
+// detectors need.
+type Arg struct {
+	Key   string `json:"key,omitempty"`
+	Kind  string `json:"kind"` // string | template | ident | concat | call | object | other
+	Value string `json:"value"`
+	Parts []Arg  `json:"parts,omitempty"`
+}
+
+// Function is any function, method or named arrow function.
+type Function struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Class      string `json:"class,omitempty"`
+	Path       string `json:"path"`
+	Lang       string `json:"lang"`
+	Start      int    `json:"start"`
+	End        int    `json:"end"`
+	Complexity int    `json:"complexity"`
+	Test       bool   `json:"test,omitempty"`
+}
+
+// Call is a call expression or object creation.
+type Call struct {
+	Path   string `json:"path"`
+	Line   int    `json:"line"`
+	Func   string `json:"func,omitempty"` // enclosing Function.ID
+	Callee string `json:"callee"`
+	Name   string `json:"name"`
+	New    bool   `json:"new,omitempty"`
+	Args   []Arg  `json:"args,omitempty"`
+	// Pos identifies the call inside its file (start byte + 1).
+	Pos int `json:"pos,omitempty"`
+	// Scope is the Pos of the call whose function-literal argument contains
+	// this call (e.g. chi r.Route("/v1", func(r chi.Router) { r.Get(...) })).
+	Scope int `json:"scope,omitempty"`
+	// Assign is the variable the call result is assigned to (api := r.Group("/v1")).
+	Assign string `json:"assign,omitempty"`
+}
+
+// Annotation is a Java annotation, C# attribute or Python/TS decorator.
+type Annotation struct {
+	Path       string `json:"path"`
+	Line       int    `json:"line"`
+	Name       string `json:"name"`
+	Args       []Arg  `json:"args,omitempty"`
+	TargetKind string `json:"target_kind"` // function | class | other
+	Target     string `json:"target"`
+	TargetFunc string `json:"target_func,omitempty"`
+	Class      string `json:"class,omitempty"`
+}
+
+// Import is an import / using / require of a module.
+type Import struct {
+	Path   string `json:"path"`
+	Line   int    `json:"line"`
+	Module string `json:"module"`
+	// Names are the bindings the import introduces: "name" or "name as alias"
+	// (JS/TS default, named and namespace imports; Python from-imports).
+	Names []string `json:"names,omitempty"`
+}
+
+// Enum is an enum (or a Go typed constant group).
+type Enum struct {
+	Name    string   `json:"name"`
+	Path    string   `json:"path"`
+	Line    int      `json:"line"`
+	Members []string `json:"members"`
+}
+
+// Const is a string constant or a binding to an environment variable.
+type Const struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+	Kind  string `json:"kind"` // string | env
+	Path  string `json:"path"`
+	Line  int    `json:"line"`
+	Func  string `json:"func,omitempty"`
+}
+
+// Class is a class, interface or struct-like declaration.
+type Class struct {
+	Name  string   `json:"name"`
+	Path  string   `json:"path"`
+	Line  int      `json:"line"`
+	Bases []string `json:"bases,omitempty"`
+}
+
+// Facts is stage 3 raw output: what tree-sitter found in the code.
+type Facts struct {
+	Functions   []Function   `json:"functions"`
+	Calls       []Call       `json:"calls"`
+	Annotations []Annotation `json:"annotations"`
+	Imports     []Import     `json:"imports"`
+	Enums       []Enum       `json:"enums"`
+	Consts      []Const      `json:"consts"`
+	Classes     []Class      `json:"classes"`
+	Protos      []ProtoFile  `json:"protos,omitempty"`
+}
+
+// ProtoFile is a parsed .proto file.
+type ProtoFile struct {
+	Path     string         `json:"path"`
+	Package  string         `json:"package"`
+	Services []ProtoService `json:"services"`
+	Messages []string       `json:"messages"`
+}
+
+// ProtoService is a gRPC service declared in a .proto.
+type ProtoService struct {
+	Name string     `json:"name"`
+	Line int        `json:"line"`
+	RPCs []ProtoRPC `json:"rpcs"`
+}
+
+// ProtoRPC is one rpc of a service.
+type ProtoRPC struct {
+	// HTTP holds the grpc-gateway bindings of the RPC (google.api.http
+	// options, additional_bindings included).
+	HTTP     []ProtoHTTP `json:"http,omitempty"`
+	Name     string      `json:"name"`
+	Input    string      `json:"input"`
+	Output   string      `json:"output"`
+	Line     int         `json:"line"`
+	Path     string      `json:"path"`
+	Service  string      `json:"service"`
+	Package  string      `json:"package"`
+	RepoName string      `json:"repo,omitempty"`
+}
+
+// Entry kinds.
+const (
+	EntryHTTP     = "http"
+	EntryGRPC     = "grpc"
+	EntryConsumer = "consumer"
+	EntryCron     = "cron"
+)
+
+// ProtoHTTP is one google.api.http binding: "get: /v1/orders/{id}".
+type ProtoHTTP struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	Line   int    `json:"line"`
+}
+
+// Entry is an entry point into a repo.
+type Entry struct {
+	ID     string `json:"id"`
+	Repo   string `json:"repo"`
+	Kind   string `json:"kind"`
+	Method string `json:"method,omitempty"`
+	Route  string `json:"route,omitempty"` // display form: params keep their names ("/users/{id}")
+	// RouteKey is the matching form of Route: every parameter is "{}"
+	// ("/users/{}"). Edges between repos are matched on it.
+	RouteKey    string `json:"route_key,omitempty"`
+	Service     string `json:"service,omitempty"`
+	RPC         string `json:"rpc,omitempty"`
+	Topic       string `json:"topic,omitempty"`
+	Broker      string `json:"broker,omitempty"`
+	Schedule    string `json:"schedule,omitempty"`
+	Handler     string `json:"handler,omitempty"`
+	HandlerFunc string `json:"handler_func,omitempty"`
+	Framework   string `json:"framework,omitempty"`
+	// Confidence is set when the route is inferred (dynamic paths, routing by
+	// convention): "media" or "baja". Empty means "alta".
+	Confidence string   `json:"confidence,omitempty"`
+	Evidence   Evidence `json:"evidence"`
+}
+
+// Outbound kinds.
+const (
+	OutHTTP    = "http"
+	OutGRPC    = "grpc"
+	OutProduce = "produce"
+	OutDB      = "db"
+)
+
+// Outbound is a call that leaves the repo.
+type Outbound struct {
+	ID       string   `json:"id"`
+	Repo     string   `json:"repo"`
+	Kind     string   `json:"kind"`
+	Method   string   `json:"method,omitempty"`
+	URL      string   `json:"url,omitempty"`
+	Host     string   `json:"host,omitempty"`
+	Route    string   `json:"route,omitempty"`     // display form ("/users/{id}")
+	RouteKey string   `json:"route_key,omitempty"` // matching form ("/users/{}")
+	BaseRef  string   `json:"base_ref,omitempty"`
+	Service  string   `json:"service,omitempty"`
+	RPC      string   `json:"rpc,omitempty"`
+	Topic    string   `json:"topic,omitempty"`
+	Broker   string   `json:"broker,omitempty"`
+	DB       string   `json:"db,omitempty"`
+	Tables   []string `json:"tables,omitempty"` // tables touched by a db outbound
+	Access   string   `json:"access,omitempty"` // read | write (db outbounds)
+	SQL      string   `json:"sql,omitempty"`    // SQL text of a db outbound, when known
+	FromFunc string   `json:"from_func,omitempty"`
+	Resolved bool     `json:"resolved"`
+	Evidence Evidence `json:"evidence"`
+}
+
+// Finding is a rule-based observation about the code.
+type Finding struct {
+	ID       string   `json:"id"`
+	Repo     string   `json:"repo"`
+	Rule     string   `json:"rule"`
+	Severity string   `json:"severity"`
+	Title    string   `json:"title"`
+	NodeID   string   `json:"node_id,omitempty"`
+	FuncID   string   `json:"func_id,omitempty"`
+	Evidence Evidence `json:"evidence"`
+}
+
+// InfraRef is an infrastructure component referenced by a repo.
+type InfraRef struct {
+	Kind     string   `json:"kind"` // kafka | postgres | redis | rabbitmq | mysql | mongodb | sqs
+	Name     string   `json:"name"`
+	Database string   `json:"database,omitempty"`
+	Evidence Evidence `json:"evidence"`
+}
+
+// Config is what the config files say: service names, env, infra.
+type Config struct {
+	ServiceNames []string          `json:"service_names"`
+	Env          map[string]string `json:"env"`
+	EnvSource    map[string]string `json:"env_source,omitempty"`
+	Infra        []InfraRef        `json:"infra"`
+	Dependencies []Dependency      `json:"dependencies"`
+	ModuleName   string            `json:"module_name,omitempty"`
+}
+
+// Dependency is a declared dependency in a manifest.
+type Dependency struct {
+	Name     string   `json:"name"`
+	Version  string   `json:"version,omitempty"`
+	Manifest string   `json:"manifest"`
+	Evidence Evidence `json:"evidence"`
+}
+
+// CodeMetrics is stage 8 for one repo.
+type CodeMetrics struct {
+	LOC            int            `json:"loc"`
+	Functions      int            `json:"functions"`
+	AvgComplexity  float64        `json:"avg_complexity"`
+	MaxComplexity  int            `json:"max_complexity"`
+	DuplicationPct float64        `json:"duplication_pct"`
+	Coverage       *float64       `json:"coverage"`
+	CoverageSource string         `json:"coverage_source,omitempty"`
+	OutdatedDeps   *int           `json:"outdated_deps"`
+	FileComplexity map[string]int `json:"file_complexity"`
+	FanIn          int            `json:"fan_in"`
+	FanOut         int            `json:"fan_out"`
+	Health         int            `json:"health"`
+	HealthDetail   []string       `json:"health_detail,omitempty"`
+}
+
+// Commit is one commit from git log.
+type Commit struct {
+	SHA     string   `json:"sha"`
+	Author  string   `json:"author"`
+	Email   string   `json:"email"`
+	Date    string   `json:"date"`
+	Subject string   `json:"subject"`
+	Files   []string `json:"files"`
+}
+
+// GitStats is the git-derived part of stage 8.
+type GitStats struct {
+	Available   bool           `json:"available"`
+	Commits     int            `json:"commits"`
+	Churn90     map[string]int `json:"churn_90d"`
+	Authors90   map[string]int `json:"authors_90d"`
+	BusFactor   *int           `json:"bus_factor"`
+	Recent      []Commit       `json:"recent"`
+	FirstCommit string         `json:"first_commit,omitempty"`
+	LastCommit  string         `json:"last_commit,omitempty"`
+}
+
+// FileInfo is a source file with its size.
+type FileInfo struct {
+	Path  string `json:"path"`
+	Lang  string `json:"lang"`
+	Lines int    `json:"lines"`
+	Test  bool   `json:"test,omitempty"`
+}
+
+// RepoRef identifies a repo.
+type RepoRef struct {
+	ID       int64  `json:"id"`
+	FullName string `json:"full_name"`
+	Name     string `json:"name"`
+}
+
+// RepoResult is everything computed for one repo at one commit.
+type RepoResult struct {
+	Repo          RepoRef          `json:"repo"`
+	CommitSHA     string           `json:"commit_sha"`
+	Inventory     Inventory        `json:"inventory"`
+	Type          RepoType         `json:"type"`
+	Facts         Facts            `json:"facts"`
+	Config        Config           `json:"config"`
+	Entries       []Entry          `json:"entries"`
+	Outbounds     []Outbound       `json:"outbounds"`
+	Findings      []Finding        `json:"findings"`
+	Code          CodeMetrics      `json:"code"`
+	Git           GitStats         `json:"git"`
+	Monorepo      *Monorepo        `json:"monorepo,omitempty"`
+	StateMachines []StateMachine   `json:"state_machines"`
+	Files         []FileInfo       `json:"files"`
+	StatusCodes   map[string][]int `json:"status_codes,omitempty"` // func id -> HTTP codes seen
+	TestRefs      map[string]int   `json:"test_refs,omitempty"`    // handler name -> test files that mention it
+}
+
+// Monorepo is stage 5.
+type Monorepo struct {
+	Tools      []string      `json:"tools"`
+	ToolFiles  []string      `json:"tool_files"`
+	Packages   []Package     `json:"packages"`
+	Edges      []PackageEdge `json:"edges"`
+	Cycles     [][]string    `json:"cycles"`
+	Orphans    []string      `json:"orphans"`
+	Violations []Finding     `json:"violations"`
+	Findings   []Finding     `json:"findings"`
+	Languages  []LangStat    `json:"languages"`
+	Layers     []Layer       `json:"layers"`
+}
+
+// Layer is a group of packages (apps/, packages/, go.work…).
+type Layer struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Detail string `json:"detail"`
+}
+
+// Package is an internal package of a monorepo.
+type Package struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Dir       string   `json:"dir"`
+	Lang      string   `json:"lang"`
+	Layer     string   `json:"layer"`
+	Framework string   `json:"framework,omitempty"`
+	Manifest  string   `json:"manifest"`
+	Declared  []string `json:"declared,omitempty"`
+	// Kind is "app", "library" or "test" when it can be inferred cheaply
+	// from the manifest (csproj Sdk/OutputType, package.json, Go main…).
+	Kind string `json:"kind,omitempty"`
+	// Entry is the resolved public entry file of a JS/TS package.
+	Entry string `json:"entry,omitempty"`
+}
+
+// PackageEdge is an internal dependency between packages.
+type PackageEdge struct {
+	From      string     `json:"from"`
+	To        string     `json:"to"`
+	Declared  bool       `json:"declared"`
+	Imported  bool       `json:"imported"`
+	Violation bool       `json:"violation,omitempty"`
+	Evidence  []Evidence `json:"evidence,omitempty"`
+}
+
+// State machine types.
+type StateMachine struct {
+	ID           string       `json:"id"`
+	Name         string       `json:"name"`
+	Entity       string       `json:"entity"`
+	Repo         string       `json:"repo"`
+	Evidence     Evidence     `json:"evidence"`
+	States       []State      `json:"states"`
+	Transitions  []Transition `json:"transitions"`
+	Alerts       []Finding    `json:"alerts"`
+	DominantFile string       `json:"dominant_file,omitempty"`
+	// Source: "enum" (declared enum), "sql" (UPDATE … SET col = 'x') or "ia".
+	Source string `json:"source,omitempty"`
+	// Dynamic: state writes whose new value is not in the code (SET col = $1).
+	Dynamic []Evidence `json:"dynamic,omitempty"`
+	// AI marks a machine or transitions proposed by AI (verified against the code).
+	AI *StatesAI `json:"ai,omitempty"`
+}
+
+// StatesAI describes the AI completion applied to a state machine.
+type StatesAI struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model,omitempty"`
+	Added    int    `json:"added"`
+}
+
+// State is one state of a state machine.
+type State struct {
+	Name    string `json:"name"`
+	Initial bool   `json:"initial,omitempty"`
+	Final   bool   `json:"final,omitempty"`
+	Tested  bool   `json:"tested"`
+}
+
+// Transition is an observed state change.
+type Transition struct {
+	From       string   `json:"from"`
+	To         string   `json:"to"`
+	Trigger    string   `json:"trigger"`
+	Guarded    bool     `json:"guarded"`
+	Dominant   bool     `json:"dominant"`
+	Confidence string   `json:"confidence"`
+	Evidence   Evidence `json:"evidence"`
+	// AI: proposed by AI from the cited line (not by the deterministic detector).
+	AI bool `json:"ai,omitempty"`
+	// Note: the AI's one-line reason, shown next to the evidence.
+	Note string `json:"note,omitempty"`
+}
