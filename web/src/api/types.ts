@@ -170,6 +170,8 @@ export interface DbRelation {
 export interface DbQuery {
   id: string; repo: string; table_ids: string[]; access: 'read' | 'write'
   op: 'SELECT' | 'INSERT' | 'UPDATE' | 'DELETE' | 'MERGE' | 'ORM'; orm: string; sql: string; function: string; evidence: Evidence
+  /** The SQL is handed to this wrapper (a data gateway client), not to a driver. */
+  via?: string
   /** what the SQL does, read from the statement itself (no AI) */
   explain?: SqlExplanation
 }

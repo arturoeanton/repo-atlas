@@ -52,7 +52,39 @@ func repoDBKind(r model.RepoResult, rd RepoData, topo graph.Topology) string {
 			return k
 		}
 	}
+	// SQL handed to a data gateway runs on the gateway's database: follow
+	// the repo's HTTP/gRPC edges to the one service that has SQL edges.
+	if len(r.DBVia) > 0 {
+		if k := viaDBKind(from, topo); k != "" {
+			return k
+		}
+	}
 	return "db"
+}
+
+// viaDBKind is the single SQL database reached through the repos «from»
+// calls (one hop): "" when there is none or more than one.
+func viaDBKind(from string, topo graph.Topology) string {
+	kinds := map[string]bool{}
+	for _, e := range topo.Edges {
+		if e.From != from || !strings.HasPrefix(e.To, "repo:") || e.Protocol == "SQL" {
+			continue
+		}
+		for _, g := range topo.Edges {
+			if g.From == e.To && g.Protocol == "SQL" && strings.HasPrefix(g.To, "infra:") {
+				kinds[strings.TrimPrefix(g.To, "infra:")] = true
+			}
+		}
+	}
+	if len(kinds) != 1 {
+		return ""
+	}
+	for k := range kinds {
+		if k != "db" {
+			return k
+		}
+	}
+	return ""
 }
 
 type tableAcc struct {

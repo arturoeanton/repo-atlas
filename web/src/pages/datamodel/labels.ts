@@ -3,7 +3,7 @@ import type { DataModel, DataModelAI, DbColumn, DbQuery, DbRelation, DbTable, Se
 
 export const SOURCE_LABEL: Record<string, string> = {
   ddl: 'DDL', jpa: 'JPA', ef: 'EF Core', gorm: 'GORM', prisma: 'Prisma', sqlalchemy: 'SQLAlchemy',
-  typeorm: 'TypeORM', django: 'Django ORM', sql: 'Solo en consultas',
+  typeorm: 'TypeORM', via: 'Vía gateway', django: 'Django ORM', sql: 'Solo en consultas',
   mongodb: 'MongoDB', couchbase: 'Couchbase', dynamodb: 'DynamoDB', elasticsearch: 'Elasticsearch',
 }
 export const ORM_LABEL: Record<string, string> = {
@@ -73,6 +73,7 @@ export function explainQuery(q: DbQuery, name: (id: string) => string): string {
   const tables = esJoin(q.table_ids.map(name))
   if (!tables) return ''
   const verb = q.op === 'ORM' ? (q.access === 'write' ? 'Escribe en' : 'Lee') : VERB[q.op] ?? (q.access === 'write' ? 'Escribe en' : 'Lee')
+  if (q.via) return `${verb} ${tables}${q.function ? ` desde ${q.function}` : ''}, vía ${q.via}: la consulta se ejecuta en otro servicio.`
   const how = q.orm && q.orm !== 'raw' ? ` (${ormLabel(q.orm)})` : q.orm === 'raw' ? ' (SQL directo)' : ''
   return `${verb} ${tables}${q.function ? ` desde ${q.function}` : ''}${how}.`
 }

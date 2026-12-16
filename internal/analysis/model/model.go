@@ -271,6 +271,7 @@ type Outbound struct {
 	SQL      string   `json:"sql,omitempty"`    // SQL text of a db outbound, when known
 	FromFunc string   `json:"from_func,omitempty"`
 	Resolved bool     `json:"resolved"`
+	Via      string   `json:"via,omitempty"` // DBVia: the wrapper method that receives the SQL
 	Evidence Evidence `json:"evidence"`
 }
 
@@ -368,14 +369,18 @@ type RepoRef struct {
 
 // RepoResult is everything computed for one repo at one commit.
 type RepoResult struct {
-	Repo          RepoRef          `json:"repo"`
-	CommitSHA     string           `json:"commit_sha"`
-	Inventory     Inventory        `json:"inventory"`
-	Type          RepoType         `json:"type"`
-	Facts         Facts            `json:"facts"`
-	Config        Config           `json:"config"`
-	Entries       []Entry          `json:"entries"`
-	Outbounds     []Outbound       `json:"outbounds"`
+	Repo      RepoRef    `json:"repo"`
+	CommitSHA string     `json:"commit_sha"`
+	Inventory Inventory  `json:"inventory"`
+	Type      RepoType   `json:"type"`
+	Facts     Facts      `json:"facts"`
+	Config    Config     `json:"config"`
+	Entries   []Entry    `json:"entries"`
+	Outbounds []Outbound `json:"outbounds"`
+	// DBVia: SQL the repo builds but hands to its own wrapper (a client of a
+	// data gateway, say) instead of a driver. Only the data model reads it:
+	// the repo does not talk to the database itself.
+	DBVia         []Outbound       `json:"db_via,omitempty"`
 	Findings      []Finding        `json:"findings"`
 	Code          CodeMetrics      `json:"code"`
 	Git           GitStats         `json:"git"`

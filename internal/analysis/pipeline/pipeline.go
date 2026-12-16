@@ -35,7 +35,7 @@ import (
 // Version identifies the analyzer's rules. Bump it whenever detection changes
 // what a repo yields: AI answers cached for the same commits are keyed by it,
 // so they don't describe a previous (worse) analysis.
-const Version = "2026.12.16-16"
+const Version = "2026.12.16-17"
 
 // Stage keys, in order, with their Spanish labels for the UI.
 var Stages = []struct{ Key, Label string }{
@@ -244,7 +244,8 @@ func Finish(ctx context.Context, p *partial, protos detect.ProtoIndex, opts Opti
 	var notes []string
 	guard(&notes, name+": detección", func() {
 		d := detect.Run(detect.Input{Repo: name, Facts: r.Facts, Config: r.Config, Inv: r.Inventory, Protos: protos, Sources: p.sources})
-		r.Entries, r.Outbounds, r.StatusCodes = d.Entries, d.Outbounds, d.StatusCodes
+		r.Entries, r.Outbounds, r.StatusCodes, r.DBVia = d.Entries, d.Outbounds, d.StatusCodes, d.DBVia
+		r.Entries = detect.BindInlineHandlers(&r.Facts, r.Entries)
 	})
 	guard(&notes, name+": tipo de repo", func() { r.Type = repotype.Classify(r.Inventory, p.sources, r.Entries) })
 	guard(&notes, name+": hallazgos", func() {

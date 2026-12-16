@@ -29,6 +29,11 @@ var (
 // (routeCallNames): Go routers, Express/Koa/Fastify, ASP.NET minimal APIs,
 // Django path/re_path, Flask add_url_rule, Spring WebFlux builders, aiohttp.
 func (d *detector) routeCall(c model.Call, recv string, ev model.Evidence) {
+	// jQuery «$.get('/api/x', cb)» runs in the browser: a call to the
+	// server (see httpCall), never a route of it.
+	if isJSPath(c.Path) && (recv == "$" || recv == "jQuery") {
+		return
+	}
 	if (clientRecv.MatchString(recv) && recv != "http" || (recv == "http" && c.Name != "HandleFunc" && c.Name != "Handle")) && !d.handlerArg(c) && d.handlerOf(c.Args[len(c.Args)-1]) == "" {
 		return
 	}

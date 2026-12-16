@@ -255,7 +255,7 @@ func queries(r model.RepoResult, sources map[string][]byte) []rawQuery {
 		}
 	}
 	var out []rawQuery
-	for _, o := range r.Outbounds {
+	for _, o := range append(append([]model.Outbound(nil), r.Outbounds...), r.DBVia...) {
 		if o.Kind != model.OutDB || (txNames[o.Method] && o.SQL == "") {
 			continue
 		}
@@ -283,6 +283,9 @@ func queries(r model.RepoResult, sources map[string][]byte) []rawQuery {
 			q.Op = sqlOp(o.SQL)
 		}
 		q.ORM = ormFlavor(o, imports[ev.Path])
+		if o.Via != "" {
+			q.ORM, q.Via = "via", o.Via
+		}
 		if f, ok := funcs[o.FromFunc]; ok {
 			q.Function = f.Name
 			if f.Class != "" {

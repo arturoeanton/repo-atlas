@@ -63,3 +63,47 @@ func TestLocalDir(t *testing.T) {
 		}
 	}
 }
+
+// TestLocalWorkspace analyzes every subdirectory of RA_WS as one repo of a
+// single workspace and prints the outbounds and the topology edges (debug
+// helper; skipped otherwise):
+//
+//	RA_WS=/ruta/a/repos go test -count=1 -v -run TestLocalWorkspace ./internal/analysis/pipeline/
+func TestLocalWorkspace(t *testing.T) {
+	d := os.Getenv("RA_WS")
+	if d == "" {
+		t.Skip("RA_WS not set")
+	}
+	ents, err := os.ReadDir(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var in []RepoInput
+	for i, e := range ents {
+		if e.IsDir() && e.Name()[0] != '.' {
+			in = append(in, RepoInput{Ref: model.RepoRef{ID: int64(i + 1), Name: e.Name(), FullName: "x/" + e.Name()}, Dir: filepath.Join(d, e.Name())})
+		}
+	}
+	ws, err := Run(context.Background(), in, Options{Now: time.Now()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range ws.Repos {
+		fmt.Printf("== %s (%s)\n", r.Repo.Name, r.Type.Kind)
+		for _, o := range r.Outbounds {
+			fmt.Printf("  O %-5s %-14s db=%-10s host=%-14s route=%-18s tables=%v @ %s:%d\n", o.Kind, o.Method, o.DB, o.Host, o.Route, o.Tables, o.Evidence.Path, o.Evidence.Line)
+		}
+	}
+	for _, e := range ws.Topology.Edges {
+		fmt.Printf("EDGE %s -> %s [%s/%s] %s\n", e.From, e.To, e.Kind, e.Protocol, e.Label)
+	}
+	for _, f := range ws.Flows {
+		fmt.Printf("FLOW %s %s (%s)\n", f.Method, f.Route, f.Repo)
+		for _, st := range f.Steps {
+			fmt.Printf("  %d %s -> %s [%s] %s\n", st.N, st.From, st.To, st.Kind, st.Label)
+		}
+	}
+	for _, q := range ws.DataModel.Queries {
+		fmt.Printf("QUERY %s %s %v @ %s:%d\n", q.Repo, q.Op, q.TableIDs, q.Evidence.Path, q.Evidence.Line)
+	}
+}

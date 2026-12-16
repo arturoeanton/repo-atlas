@@ -33,6 +33,7 @@ type Result struct {
 	Entries     []model.Entry
 	Outbounds   []model.Outbound
 	StatusCodes map[string][]int
+	DBVia       []model.Outbound
 }
 
 type detector struct {
@@ -822,6 +823,8 @@ var (
 		"PostAsJsonAsync": "POST", "PutAsJsonAsync": "PUT", "GetStringAsync": "GET", "SendAsync": "",
 		"get": "GET", "post": "POST", "head": "HEAD", "request": "",
 	}
+	csRelRouteRe = regexp.MustCompile(`^[A-Za-z_][\w\-]*(?:/[\w\-{}.]*)*(?:\?.*)?$`)
+	jqueryHTTP   = map[string]string{"get": "GET", "getJSON": "GET", "post": "POST", "ajax": "GET", "load": "GET"}
 	methodInOpts = regexp.MustCompile(`(?i)method\s*:\s*["'](\w+)["']`)
 	dbWriteNames = map[string]bool{
 		"save": true, "saveAll": true, "saveAndFlush": true, "insert": true, "update": true, "delete": true, "persist": true, "merge": true,
@@ -892,6 +895,7 @@ func (d *detector) outbounds() {
 		}
 	}
 	ormModels := d.jsORMModels()
+	wrapper := d.localDBWrappers(repoDB)
 	for _, c := range d.in.Facts.Calls {
 		if f, ok := d.funcs[c.Func]; ok && f.Test {
 			continue
@@ -969,8 +973,17 @@ func (d *detector) outbounds() {
 		if recv == "" && strings.Contains(c.Callee, ").") {
 			recv = chainRoot(c.Callee) // GORM: r.db.WithContext(ctx).First(&u)
 		}
-		if (dbWriteNames[c.Name] || dbReadNames[c.Name]) && (dbRecvRe.MatchString(recv) || gormTableRe.MatchString(c.Callee)) || strings.HasPrefix(c.Callee, "prisma.") || strings.HasPrefix(c.Callee, "jdbcTemplate.") ||
-			(strings.HasPrefix(c.Callee, "_db.") || strings.HasPrefix(c.Callee, "db.")) && (dbWriteNames[c.Name] || dbReadNames[c.Name]) {
+		byName := (dbWriteNames[c.Name] || dbReadNames[c.Name]) && (dbRecvRe.MatchString(recv) || gormTableRe.MatchString(c.Callee)) ||
+			(strings.HasPrefix(c.Callee, "_db.") || strings.HasPrefix(c.Callee, "db.")) && (dbWriteNames[c.Name] || dbReadNames[c.Name])
+		// «_db.QueryAsync(sql)» on a method this repo implements itself is a
+		// call into its own code (a data-gateway client, say), not a driver.
+		if via := wrapper(c); byName && via != "" {
+			if tables, access, sql := d.dbTables(c, recv); sql != "" || len(tables) > 0 {
+				d.out.DBVia = append(d.out.DBVia, model.Outbound{Kind: model.OutDB, Method: c.Name, Tables: tables, Access: access, SQL: sql, FromFunc: c.Func, Via: via, Evidence: ev})
+			}
+			continue
+		}
+		if byName || strings.HasPrefix(c.Callee, "prisma.") || strings.HasPrefix(c.Callee, "jdbcTemplate.") {
 			tables, access, sql := d.dbTables(c, recv)
 			dbk := repoDB
 			if k := fileDB[c.Path]; k != "" {
@@ -1002,6 +1015,7 @@ func (d *detector) outbounds() {
 
 func (d *detector) httpCall(c model.Call, recv string) (model.Outbound, bool) {
 	var urlArg *model.Arg
+	jq := false
 	method := ""
 	lname := c.Name
 	switch {
@@ -1016,6 +1030,13 @@ func (d *detector) httpCall(c model.Call, recv string) (model.Outbound, bool) {
 				method = strings.ToUpper(m[1])
 			}
 		}
+	case isJSPath(c.Path) && (recv == "$" || recv == "jQuery") && jqueryHTTP[lname] != "":
+		if len(c.Args) == 0 || c.Args[0].Kind == "object" {
+			return model.Outbound{}, false // $.ajax({...}): url and type inside the options
+		}
+		urlArg = &c.Args[0]
+		method = jqueryHTTP[lname]
+		jq = true
 	case c.Callee == "axios" || strings.HasPrefix(c.Callee, "axios."):
 		if len(c.Args) == 0 {
 			return model.Outbound{}, false
@@ -1084,9 +1105,14 @@ func (d *detector) httpCall(c model.Call, recv string) (model.Outbound, bool) {
 	if u == "" {
 		return model.Outbound{}, false
 	}
+	// .NET HttpClient with a BaseAddress takes relative routes: «query»,
+	// «orders/{id}» are /query and /orders/{id} on that base.
+	if strings.HasSuffix(c.Path, ".cs") && csRelRouteRe.MatchString(u) {
+		u = "/" + u
+	}
 	host, path, base := SplitURL(u)
-	if host == "" && path == "" && base == "" {
-		return model.Outbound{}, false
+	if host == "" && path == "" && base == "" || jq && host == "" && strings.Trim(path, "/") == "" {
+		return model.Outbound{}, false // jQuery $.get(url): nothing of the URL is known
 	}
 	if method == "" {
 		method = "GET"
@@ -1181,4 +1207,53 @@ func (d *detector) pyHTTPSession(path, recv, callee string) bool {
 		}
 	}
 	return false
+}
+
+// localDBWrappers reports, for a call matched as database access by its
+// method name alone (QueryAsync, ExecuteAsync, Create…), whether it goes to
+// a method the repo implements itself rather than to a driver: when that
+// implementation makes HTTP calls (a client of a data gateway) or when the
+// repo has no database driver or ORM at all. Flows still follow the call
+// into the wrapper, where the real outbound is detected.
+func (d *detector) localDBWrappers(repoDB string) func(model.Call) string {
+	byName := map[string][]string{} // method name -> function IDs (non-test)
+	for id, f := range d.funcs {
+		if !f.Test {
+			byName[f.Name] = append(byName[f.Name], id)
+		}
+	}
+	httpIn := map[string]bool{}
+	for _, c := range d.in.Facts.Calls {
+		if _, ok := d.httpCall(c, receiverOf(c.Callee)); ok {
+			httpIn[c.Func] = true
+		}
+	}
+	lang := func(p string) string { return strings.ToLower(p[strings.LastIndexByte(p, '.')+1:]) }
+	qual := func(f model.Function) string {
+		if f.Class != "" {
+			return f.Class + "." + f.Name
+		}
+		return f.Name
+	}
+	// The wrapper's name ("" = a driver call): the implementation with HTTP
+	// calls first, else any local one when the repo has no driver at all.
+	return func(c model.Call) string {
+		local := ""
+		for _, id := range byName[c.Name] {
+			f := d.funcs[id]
+			if id == c.Func || lang(f.Path) != lang(c.Path) {
+				continue // a method calling a driver method of the same name
+			}
+			if httpIn[id] {
+				return qual(f)
+			}
+			if local == "" || qual(f) < local {
+				local = qual(f)
+			}
+		}
+		if repoDB == "db" {
+			return local
+		}
+		return ""
+	}
 }
