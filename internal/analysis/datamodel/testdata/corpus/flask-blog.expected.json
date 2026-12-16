@@ -1,0 +1,16 @@
+{
+  "engine": "mysql",
+  "tables": {
+    "user": {"id": "pk", "username": "!null unique", "email": "!null unique", "password": "!null"},
+    "blog_posts": {"id": "pk", "title": "!null", "created": "null", "user_id": "!null fk=user.id"},
+    "notification_setting": {"id": "pk", "user_id": "null unique fk=user.id", "email_template": "null", "phone_verified": "null", "email_enabled": "null"}
+  },
+  "relations": [
+    "blog_posts.user_id->user.id N:1",
+    "notification_setting.user_id->user.id 1:1"
+  ],
+  "queries": {"read": 1, "write": 1},
+  "sensitive": [
+    "pii-column user.email", "plaintext-secret user.password"
+  ]
+}

@@ -1,0 +1,1 @@
+{ "name": "@acme/admin", "version": "1.0.0", "private": true, "dependencies": { "react": "^18.3.1", "vite": "^5.4.8", "@acme/sdk": "workspace:*", "@acme/auth": "workspace:*" } }

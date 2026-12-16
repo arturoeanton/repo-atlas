@@ -1,0 +1,142 @@
+@import './tokens.css';
+
+* { box-sizing: border-box; }
+html, body, #root { min-height: 100%; }
+body { margin: 0; background: var(--bg); font-family: var(--font); color: var(--text); -webkit-font-smoothing: antialiased; font-size: 14px; }
+a { color: var(--accent); }
+a:hover { color: var(--accent-hover); }
+code, .mono { font-family: var(--mono); }
+button { font: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+/* App header */
+.app-header { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 10px 24px; min-height: 56px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text); font-weight: 700; font-size: 16px; letter-spacing: -0.01em; }
+.brand:hover { color: var(--text); }
+.main-nav { display: flex; gap: 4px; margin-left: 12px; }
+.main-nav a { padding: 8px 12px; border-radius: 8px; font-size: 14px; font-weight: 500; text-decoration: none; color: var(--text-2); }
+.main-nav a[aria-current='page'] { font-weight: 600; color: var(--text); background: var(--surface-2); }
+.search { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; width: 280px; max-width: 100%; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text-2); }
+.search input { border: 0; outline: 0; background: transparent; font: inherit; font-size: 14px; color: var(--text); flex: 1; min-width: 0; }
+.avatar { width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--text); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; overflow: hidden; padding: 0; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+/* Page */
+.page { padding: 24px 32px 40px; display: flex; flex-direction: column; gap: 20px; }
+.crumbs { font-size: 13px; color: var(--text-2); }
+.crumbs a { color: var(--text-2); text-decoration: none; }
+.page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.page-title { margin: 0; font-size: 26px; line-height: 32px; font-weight: 700; letter-spacing: -0.02em; }
+.page-sub { margin: 0; font-size: 14px; line-height: 20px; color: var(--text-2); }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); overflow-x: auto; }
+.tabs a { padding: 10px 14px; font-size: 14px; font-weight: 500; text-decoration: none; color: var(--text-2); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+.tabs a[aria-current='page'] { font-weight: 600; color: var(--text); border-bottom-color: var(--accent); }
+
+/* Buttons */
+.btn { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; text-decoration: none; background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); }
+.btn:hover { background: var(--bg); color: var(--text); }
+.btn-primary { background: var(--text); color: #fff; border-color: var(--text); }
+.btn-primary:hover { background: #262B33; color: #fff; }
+.btn-accent { background: var(--accent); color: #fff; border-color: var(--accent); }
+.btn-accent:hover { background: var(--accent-hover); color: #fff; }
+.btn-sm { height: 32px; padding: 0 12px; font-size: 13px; }
+.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); cursor: pointer; }
+
+/* Surfaces */
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.card-pad { padding: 20px; }
+.card-title { margin: 0; font-size: 16px; font-weight: 600; }
+.card-sub { margin: 0; font-size: 13px; color: var(--text-2); }
+.muted { color: var(--text-2); }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 500; background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
+.badge-alto, .badge-riesgo { background: var(--danger-soft); color: var(--danger); }
+.badge-medio, .badge-atencion { background: var(--warn-soft); color: var(--warn); }
+.badge-bajo, .badge-info { background: var(--info-soft); color: var(--accent); }
+.badge-ok { background: var(--ok-soft); color: var(--ok); }
+.lang-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.code-ref { font-family: var(--mono); font-size: 12px; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+.code-ref:hover { text-decoration: underline; }
+.empty { padding: 24px; text-align: center; color: var(--text-2); }
+.error-box { padding: 12px 16px; border-radius: 8px; background: var(--danger-soft); color: var(--danger); overflow-wrap: anywhere; }
+.table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.table th { text-align: left; font-size: 12px; font-weight: 600; color: var(--text-2); padding: 10px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.table td { padding: 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.layout-split { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+.layout-split > .main-col { flex: 1 1 640px; min-width: 0; }
+.layout-split > .side-col { flex: 0 1 360px; min-width: 300px; }
+
+/* Modal */
+.modal-backdrop { position: fixed; inset: 0; background: rgba(14, 17, 22, 0.4); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 24px; }
+.modal { background: var(--surface); border-radius: var(--radius-lg); max-width: 960px; width: 100%; max-height: 85vh; display: flex; flex-direction: column; overflow: hidden; }
+.modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+.code-view { margin: 0; overflow: auto; font-family: var(--mono); font-size: 12.5px; line-height: 20px; background: #FBFBFC; padding: 12px 0; }
+.code-view .ln { display: inline-block; width: 52px; padding-right: 12px; text-align: right; color: var(--text-3); user-select: none; }
+.code-view .hl { background: #FFF6D6; display: block; }
+/* The file viewer lives on every page: its selection styles belong here, not in a lazy page's CSS. */
+.code-view .ln-btn { cursor: pointer; }
+.code-view .ln-btn:hover { color: var(--accent); }
+.code-view .sel { background: var(--accent-soft); display: block; box-shadow: inset 3px 0 0 var(--accent); }
+.code-view:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.progress { height: 6px; background: var(--surface-2); border-radius: 3px; overflow: hidden; }
+.progress > span { display: block; height: 100%; background: var(--accent); }
+
+/* Loading / error states (components/Status.tsx) */
+.ra-loading { padding: 20px 24px; display: flex; flex-direction: column; gap: 14px; color: var(--text-2); }
+.ra-loading p { margin: 0; font-size: 13px; }
+.ra-sk { display: flex; flex-direction: column; gap: 10px; }
+.ra-sk span { display: block; height: 10px; border-radius: 5px; background: linear-gradient(90deg, var(--surface-2) 0%, #F6F7F9 50%, var(--surface-2) 100%); background-size: 200% 100%; animation: ra-sk 1.4s ease-in-out infinite; }
+.ra-sk span:nth-child(1) { width: 42%; height: 14px; }
+.ra-sk span:nth-child(2) { width: 88%; }
+.ra-sk span:nth-child(3) { width: 64%; }
+@keyframes ra-sk { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .ra-sk span { animation: none; } }
+.ra-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 14px; line-height: 20px; }
+.ra-error .btn { background: var(--surface); flex: none; }
+.ra-banner { display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; border: 1px solid #F3DDB3; border-radius: var(--radius); background: var(--warn-soft); color: #6B4000; font-size: 13px; line-height: 19px; }
+.ra-banner b { font-weight: 600; color: #5A3500; }
+.ra-banner details summary { cursor: pointer; color: #6B4000; font-weight: 500; }
+.ra-banner ul { margin: 6px 0 0; padding-left: 18px; }
+.ra-banner .ra-banner-icon { flex: none; width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; background: #F5C26B; color: #5A3500; font-weight: 700; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; }
+.ra-notfound { padding: 48px 24px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.ra-notfound h2 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
+.ra-notfound p { margin: 0; color: var(--text-2); max-width: 460px; }
+.tabs a:focus-visible, .main-nav a:focus-visible { outline-offset: -2px; border-radius: 6px; }
+.tabs { scrollbar-width: thin; }
+.tabs .tab-disabled { padding: 10px 14px; font-size: 14px; color: var(--text-3); white-space: nowrap; cursor: default; }
+
+/* Narrow screens: the main nav scrolls on its own row, search takes the rest, pages breathe less. */
+@media (max-width: 640px) {
+  .app-header { padding: 10px 16px; gap: 10px 12px; }
+  .main-nav { order: 3; flex: 1 0 100%; margin-left: 0; overflow-x: auto; }
+  .app-header form[role='search'] { flex: 1 1 0; min-width: 0; }
+  .app-header .search { width: 100%; }
+  .page { padding: 16px 16px 32px; }
+  .page-title { font-size: 22px; line-height: 28px; }
+}
+/* Long identifiers from the repo (paths, routes, code spans) wrap instead of widening the page. */
+.agent-code, .code-ref, .sum-what, .sum-headline, .sum-list li { overflow-wrap: anywhere; }
+.menu-item { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; margin-top: 4px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; font: inherit; font-size: 13px; color: var(--text); cursor: pointer; text-align: left; }
+.menu-item:hover, .menu-item:focus-visible { background: var(--surface-2); outline: none; }
+
+/* Agent dock: one panel on the right for every workspace view. */
+.ws-row { display: flex; align-items: flex-start; }
+.ws-row > .page { flex: 1 1 auto; min-width: 0; }
+.agent-dock { position: sticky; top: 0; flex: none; width: 400px; height: 100vh; border-left: 1px solid var(--border); background: var(--surface); animation: dock-in 0.18s ease-out; z-index: 15; }
+@keyframes dock-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.agent-dock .agent-panel { height: 100%; max-height: none; border: 0; border-radius: 0; }
+.agent-tab { position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 15; display: flex; flex-direction: column; align-items: center; gap: 8px; width: 34px; padding: 12px 0; border: 1px solid var(--border); border-right: 0; border-radius: 10px 0 0 10px; background: var(--surface); color: var(--accent); box-shadow: -2px 4px 14px rgba(14, 17, 22, 0.08); cursor: pointer; transition: width 0.15s, box-shadow 0.15s; }
+.agent-tab span:not(.agent-tab-dot) { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; color: var(--text-2); }
+.agent-tab:hover { width: 38px; box-shadow: -4px 6px 18px rgba(14, 17, 22, 0.12); }
+.agent-tab:hover span:not(.agent-tab-dot) { color: var(--text); }
+.agent-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.agent-tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); animation: dock-pulse 1.4s ease-in-out infinite; }
+@keyframes dock-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .agent-dock, .agent-tab-dot { animation: none; } }
+/* Narrow screens: the agent floats over the content instead of squeezing it. */
+@media (max-width: 1100px) {
+  .agent-dock { position: fixed; right: 0; top: 0; bottom: 0; width: min(400px, 100vw); box-shadow: -12px 0 32px rgba(14, 17, 22, 0.16); z-index: 45; }
+}
+/* The collapsed tab gets its own lane: it never covers content. */
+.ws-row:not(.agent-open) > .page { padding-right: 56px; }

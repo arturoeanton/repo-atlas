@@ -1,0 +1,10 @@
+{
+  "engine": "couchbase",
+  "tables": {
+    "travel-sample.inventory.airline": {},
+    "{bucket}": {}
+  },
+  "relations": [],
+  "queries": {"read": 3, "write": 1},
+  "sensitive": ["select-star travel-sample.inventory.airline"]
+}

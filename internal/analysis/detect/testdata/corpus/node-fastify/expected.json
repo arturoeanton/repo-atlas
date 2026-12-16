@@ -1,0 +1,25 @@
+{
+  "framework": "fastify",
+  "endpoints": [
+    {"method": "GET", "route": "/api/users/{id}", "handler": "getUser"},
+    {"method": "POST", "route": "/api/users", "handler": "create"},
+    {"method": "PUT", "route": "/api/users", "handler": "create"},
+    {"method": "GET", "route": "/api/status", "handler": "getStatus"},
+    {"method": "GET", "route": "/api/admin/stats", "handler": "getStats"},
+    {"method": "DELETE", "route": "/api/admin/users/{id}", "handler": "deleteUser"},
+    {"method": "GET", "route": "/health", "handler": ""}
+  ],
+  "flows": [
+    {"endpoint": "GET /api/users/{id}", "steps": ["userService.getUser", "userRepo.findById", "DB"]},
+    {"endpoint": "POST /api/users", "steps": ["userService.saveUser", "userRepo.upsert", "DB"]},
+    {"endpoint": "DELETE /api/admin/users/{id}", "steps": ["userService.removeUser", "userRepo.deleteById", "DB"]},
+    {"endpoint": "GET /api/admin/stats", "steps": ["DB"]}
+  ],
+  "not_endpoints": [
+    "POST https://api.mailcheck.example.com/v1/verify (undici http client)",
+    "GET /api/users/1 via app.inject in test/users.test.js (test request)",
+    "GET /__test__/reset (registered only in test/users.test.js)",
+    "POST /api/admin/users/:id/impersonate (commented out)"
+  ],
+  "notes": "Prefixes come from register options: userRoutes registered with { prefix: '/api/users' } (plugin defined in another file); adminRoutes is registered with { prefix: '/admin' } INSIDE apiRoutes, which itself is registered with { prefix: '/api' }, so admin routes resolve to /api/admin/... (encapsulated prefixes compose). fastify.get('/:id', { schema }, getUser): the options object is the 2nd arg, the handler is the 3rd. fastify.route({ method: ['POST','PUT'], url: '/' }) under prefix '/api/users' yields one endpoint per method; Fastify serves both /api/users and /api/users/ (prefixTrailingSlash 'both'), normalised to /api/users. apiRoutes is an anonymous-named export `module.exports = async function apiRoutes`. Fastify auto-exposes HEAD for GET routes (exposeHeadRoutes) - not listed. The onRequest hook in adminRoutes is not an endpoint."
+}

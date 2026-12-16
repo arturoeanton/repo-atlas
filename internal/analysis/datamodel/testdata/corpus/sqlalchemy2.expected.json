@@ -1,0 +1,21 @@
+{
+  "engine": "postgres",
+  "tables": {
+    "post_tags": {"post_id": "pk fk=posts.id", "tag_id": "pk fk=tags.id"},
+    "users": {"id": "pk", "email": "!null unique", "nickname": "null", "api_token": "!null"},
+    "posts": {"id": "pk", "title": "!null", "body": "null", "published_at": "null", "author_id": "!null fk=users.id"},
+    "tags": {"id": "pk", "name": "!null unique"},
+    "audit": {"id": "pk", "user_id": "!null fk=users.id", "payload": "null"}
+  },
+  "relations": [
+    "post_tags.post_id->posts.id N:1",
+    "post_tags.tag_id->tags.id N:1",
+    "posts.author_id->users.id N:1",
+    "audit.user_id->users.id N:1"
+  ],
+  "queries": {"read": 2, "write": 1},
+  "sensitive": [
+    "pii-column users.email", "plaintext-secret users.api_token",
+    "unbounded-write posts"
+  ]
+}

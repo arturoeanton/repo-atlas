@@ -1,0 +1,32 @@
+{
+  "framework": "express",
+  "endpoints": [
+    {"method": "GET", "route": "/api/users", "handler": "listUsers"},
+    {"method": "GET", "route": "/api/users/{id}", "handler": "getUser"},
+    {"method": "POST", "route": "/api/users", "handler": "createUser"},
+    {"method": "PUT", "route": "/api/users/{id}", "handler": "updateUser"},
+    {"method": "DELETE", "route": "/api/users/{id}", "handler": "removeUser"},
+    {"method": "GET", "route": "/api/orders", "handler": "listOrders"},
+    {"method": "GET", "route": "/api/orders/{orderId}", "handler": "getOrder"},
+    {"method": "GET", "route": "/v1/health", "handler": ""},
+    {"method": "GET", "route": "/v1/version", "handler": ""},
+    {"method": "ANY", "route": "/ping", "handler": ""}
+  ],
+  "flows": [
+    {"endpoint": "GET /api/users/{id}", "steps": ["userService.getUser", "userRepository.findById", "DB"]},
+    {"endpoint": "POST /api/users", "steps": ["userService.createUser", "userRepository.insert", "DB"]},
+    {"endpoint": "DELETE /api/users/{id}", "steps": ["userService.removeUser", "userRepository.deleteById", "DB"]},
+    {"endpoint": "GET /api/orders/{orderId}", "steps": ["DB"]}
+  ],
+  "not_endpoints": [
+    "GET https://api.github.com/users/{login} (axios http client in userService.fetchGithubProfile)",
+    "POST https://hooks.example.com/profile-synced (fetch http client)",
+    "GET /api/users/{id} via axios in web/src/App.jsx (frontend client call, the backend route itself IS an endpoint)",
+    "/users/:id (react-router <Route>, frontend)",
+    "/settings (createBrowserRouter, frontend)",
+    "GET /test-only (registered only in src/__tests__/users.test.js)",
+    "GET /debug/env (commented out in src/app.js)",
+    "POST /api/orders (commented out in src/routes/orders.js)"
+  ],
+  "notes": "Mount chain: app.use('/api', require('./routes')) -> routes/index.js router.use('/users', require('./users')) and router.use('/orders', ordersRouter) where ordersRouter comes from module.exports = { ordersRouter } (destructured require). router.get('/') under a mount yields the mount path itself (/api/users, no trailing slash). Middleware (auth, validate(schema)) precede the real handler; the handler is the LAST argument. router.route('/:id').put(ctrl.update).delete(ctrl.remove) uses an alias `ctrl` of the controller module. /v1/health comes from config.API_PREFIX + '/health' where config.js exports API_PREFIX: '/v1'; /v1/version uses the destructured API_PREFIX in a template literal. listOrders/getOrder are defined as exports.x = arrow functions. app.all -> ANY. Implicit HEAD (Express serves HEAD for GET routes) and OPTIONS are not listed."
+}

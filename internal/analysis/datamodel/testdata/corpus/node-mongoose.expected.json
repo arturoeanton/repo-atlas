@@ -1,0 +1,15 @@
+{
+  "engine": "mongodb",
+  "tables": {
+    "orgs": {"_id": "pk", "name": "!null unique", "plan": "null"},
+    "users": {"_id": "pk", "email": "!null unique", "name": "null", "org": "!null fk=orgs._id", "createdAt": "null"}
+  },
+  "relations": [
+    "users.org->orgs._id N:1"
+  ],
+  "keys": ["session:* nottl", "cache:user:* ttl"],
+  "queries": {"read": 1, "write": 1},
+  "sensitive": [
+    "pii-column users.email", "unbounded-write users", "redis-no-ttl session:*"
+  ]
+}

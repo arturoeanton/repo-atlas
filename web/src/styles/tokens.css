@@ -1,0 +1,35 @@
+/* Visual tokens extracted from ./mock (source of truth). */
+:root {
+  --bg: #F6F7F9;
+  --surface: #FFFFFF;
+  --surface-2: #EEF1F5;
+  --border: #E3E6EB;
+  --border-strong: #D5DAE1;
+  --text: #0E1116;
+  --text-2: #5B6472;
+  --text-3: #667085; /* mock: #8A93A2, darkened for WCAG AA (4.6:1 on --bg) */
+  --accent: #2F5BEA;
+  --accent-hover: #1E40AF;
+  --accent-soft: #EEF2FE;
+
+  --ok: #177A47; /* AA on --ok-soft */
+  --ok-soft: #E7F5EE;
+  --warn: #9A5B00;
+  --warn-soft: #FFF4E0;
+  --danger: #B42318;
+  --danger-soft: #FDECEA;
+  --info-soft: #EEF2FE;
+
+  --lang-go: #00A3CC;
+  --lang-ts: #C9930A;
+  --lang-dotnet: #6E4BD8;
+  --lang-java: #D9822B;
+  --lang-python: #3572A5;
+  --lang-proto: #64748B;
+
+  --font: Inter, system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, monospace;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --shadow: 0 1px 2px rgba(14, 17, 22, 0.04);
+}

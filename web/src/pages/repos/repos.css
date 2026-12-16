@@ -1,0 +1,53 @@
+/* Repositorios screen (mock/Repos.dc.html). */
+.repos-main { padding: 28px 32px 48px; display: flex; flex-direction: column; gap: 24px; }
+.repos-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.repos-head h1 { margin: 0; font-size: 28px; line-height: 34px; font-weight: 700; letter-spacing: -0.02em; }
+.repos-head p { margin: 0; font-size: 14px; color: var(--text-2); }
+.repos-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.repos-stats { display: flex; flex-wrap: wrap; gap: 16px; margin: 0; }
+.repos-stat { flex: 1 1 200px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; }
+.repos-stat dt { font-size: 13px; color: var(--text-2); }
+.repos-stat dd { margin: 0; font-size: 26px; line-height: 32px; font-weight: 700; letter-spacing: -0.02em; }
+.repos-stat dd.sub { font-size: 12px; line-height: normal; font-weight: 400; letter-spacing: 0; color: var(--text-2); }
+
+.repos-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.repos-filter-text { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; flex: 1 1 260px; max-width: 360px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text-2); }
+.repos-filter-text input { border: 0; outline: 0; background: transparent; font: inherit; font-size: 14px; color: var(--text); flex: 1; min-width: 0; }
+.repos-filter-text:focus-within, .repos-select:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.repos-seg { display: inline-flex; padding: 3px; background: var(--surface-2); border-radius: 9px; }
+.repos-seg button { height: 32px; padding: 0 12px; border: 0; border-radius: 7px; font-size: 13px; font-weight: 500; cursor: pointer; color: var(--text-2); background: transparent; }
+.repos-seg button[aria-pressed='true'] { font-weight: 600; color: var(--text); background: var(--surface); box-shadow: 0 1px 2px rgba(14, 17, 22, 0.08); }
+.repos-select { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); font-size: 13px; color: var(--text-2); }
+.repos-select select { border: 0; background: transparent; font: inherit; font-size: 13px; font-weight: 600; color: var(--text); outline: 0; cursor: pointer; field-sizing: content; }
+
+.repos-table-wrap { overflow-x: auto; }
+.repos-t { width: 100%; min-width: 1040px; border-collapse: separate; border-spacing: 0; overflow: clip; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; font-size: 14px; }
+.repos-t th, .repos-t td { padding: 14px 16px; border-bottom: 1px solid #EEF0F3; text-align: left; vertical-align: middle; }
+.repos-t thead th { font-size: 12px; font-weight: 600; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.05em; background: #FAFBFC; padding-top: 10px; padding-bottom: 10px; }
+.repos-t tbody tr:last-child td, .repos-t tbody tr:last-child th { border-bottom: none; }
+.repos-t tbody th { font-weight: 400; }
+.repos-t input[type='checkbox'] { width: 16px; height: 16px; accent-color: var(--accent); vertical-align: middle; cursor: pointer; }
+
+.repo-name { display: flex; flex-direction: column; gap: 2px; }
+.repo-name strong { font-size: 14px; font-weight: 600; }
+.repo-name span { font-size: 13px; color: var(--text-2); }
+.repo-vis { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); }
+.repo-langs { display: flex; flex-wrap: wrap; gap: 10px; }
+.repo-lang { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.repo-kind { font-size: 13px; font-weight: 500; color: var(--text); background: #F1F3F6; padding: 3px 8px; border-radius: 6px; white-space: nowrap; }
+.repo-kind.is-mono { font-weight: 600; color: var(--accent); background: var(--accent-soft); }
+.repo-when { font-size: 13px; color: var(--text-2); }
+.repo-health { display: inline-block; min-width: 36px; text-align: center; font-size: 13px; font-weight: 600; padding: 3px 8px; border-radius: 999px; }
+.repo-health.good { color: #067647; background: #ECFDF3; }
+.repo-health.fair { color: #B54708; background: #FFFAEB; }
+.repo-health.poor { color: #B42318; background: #FEF3F2; }
+.repo-none { font-size: 13px; color: var(--text-2); }
+.repo-link { font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.repo-analyze { height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.repo-analyze:hover { background: var(--bg); }
+.repo-analyze:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.repos-foot { margin: 0; font-size: 13px; color: var(--text-2); }
+.repos-more { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; }
+.repos-more:hover { color: var(--accent-hover); }

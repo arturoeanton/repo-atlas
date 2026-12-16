@@ -1,0 +1,299 @@
+// Package gotypes is a per-repo index of Go declarations parsed with
+// go/parser (parsing only, nothing is built or executed). It resolves the
+// receiver of a call or a handler expression ("h.svc.Do", "s.projects.Create")
+// to the types that implement the method. Detection uses it for handler
+// expressions; flows use it for dispatch.
+package gotypes
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path"
+	"sort"
+	"strings"
+
+	"github.com/arturoeanton/repo-atlas/internal/analysis/symbols"
+)
+
+// Index holds struct fields, interface method sets, method receivers,
+// package-level variables and the declared/inferred types of each function's
+// parameters and locals.
+type Index struct {
+	structs  map[string]map[string]string // type -> field -> type
+	ifaces   map[string][]string          // interface -> methods
+	methods  map[string]map[string]bool   // type -> methods
+	typeDir  map[string]string            // type -> package dir
+	vars     map[string]map[string]string // dir -> package var -> type
+	locals   map[string]map[string]string // path|func|recv -> name -> type
+	dirNames map[string][]string          // package dir base -> dirs
+}
+
+func baseType(e ast.Expr) string {
+	switch t := e.(type) {
+	case *ast.StarExpr:
+		return baseType(t.X)
+	case *ast.Ident:
+		return t.Name
+	case *ast.SelectorExpr:
+		return t.Sel.Name
+	case *ast.IndexExpr: // generics: Repo[T]
+		return baseType(t.X)
+	}
+	return ""
+}
+
+// exprType infers the type of an initializer: &T{}, T{}, NewT(...), pkg.NewT(...).
+func exprType(e ast.Expr) string {
+	switch t := e.(type) {
+	case *ast.UnaryExpr:
+		return exprType(t.X)
+	case *ast.CompositeLit:
+		return baseType(t.Type)
+	case *ast.CallExpr:
+		n := baseType(t.Fun)
+		if strings.HasPrefix(n, "New") && len(n) > 3 {
+			return n[3:]
+		}
+	}
+	return ""
+}
+
+func localKey(p, fn, recv string) string { return p + "|" + fn + "|" + recv }
+
+// Build indexes the Go files of a repo (tests excluded).
+func Build(src map[string][]byte) *Index {
+	g := &Index{
+		structs: map[string]map[string]string{}, ifaces: map[string][]string{}, methods: map[string]map[string]bool{},
+		typeDir: map[string]string{}, vars: map[string]map[string]string{}, locals: map[string]map[string]string{}, dirNames: map[string][]string{},
+	}
+	paths := make([]string, 0, len(src))
+	for p := range src {
+		if strings.HasSuffix(p, ".go") && !symbols.IsTestPath(p) {
+			paths = append(paths, p)
+		}
+	}
+	sort.Strings(paths)
+	seenDir := map[string]bool{}
+	for _, p := range paths {
+		fset := token.NewFileSet()
+		f, _ := parser.ParseFile(fset, p, src[p], parser.SkipObjectResolution)
+		if f == nil {
+			continue
+		}
+		dir := path.Dir(p)
+		if !seenDir[dir] {
+			seenDir[dir] = true
+			g.dirNames[path.Base(dir)] = append(g.dirNames[path.Base(dir)], dir)
+		}
+		for _, decl := range f.Decls {
+			switch d := decl.(type) {
+			case *ast.GenDecl:
+				for _, sp := range d.Specs {
+					switch s := sp.(type) {
+					case *ast.TypeSpec:
+						g.typeDir[s.Name.Name] = dir
+						switch t := s.Type.(type) {
+						case *ast.StructType:
+							fields := map[string]string{}
+							for _, fl := range t.Fields.List {
+								bt := baseType(fl.Type)
+								for _, n := range fl.Names {
+									fields[n.Name] = bt
+								}
+								if len(fl.Names) == 0 && bt != "" { // embedded
+									fields[bt] = bt
+								}
+							}
+							g.structs[s.Name.Name] = fields
+						case *ast.InterfaceType:
+							var ms []string
+							for _, m := range t.Methods.List {
+								for _, n := range m.Names {
+									ms = append(ms, n.Name)
+								}
+							}
+							g.ifaces[s.Name.Name] = ms
+						}
+					case *ast.ValueSpec:
+						if d.Tok != token.VAR {
+							continue
+						}
+						for i, n := range s.Names {
+							t := baseType(s.Type)
+							if t == "" && i < len(s.Values) {
+								t = exprType(s.Values[i])
+							}
+							if t != "" {
+								if g.vars[dir] == nil {
+									g.vars[dir] = map[string]string{}
+								}
+								g.vars[dir][n.Name] = t
+							}
+						}
+					}
+				}
+			case *ast.FuncDecl:
+				recv := ""
+				loc := map[string]string{}
+				if d.Recv != nil && len(d.Recv.List) > 0 {
+					recv = baseType(d.Recv.List[0].Type)
+					for _, n := range d.Recv.List[0].Names {
+						loc[n.Name] = recv
+					}
+					if g.methods[recv] == nil {
+						g.methods[recv] = map[string]bool{}
+					}
+					g.methods[recv][d.Name.Name] = true
+				}
+				if d.Type.Params != nil {
+					for _, fl := range d.Type.Params.List {
+						for _, n := range fl.Names {
+							loc[n.Name] = baseType(fl.Type)
+						}
+					}
+				}
+				if d.Body != nil {
+					ast.Inspect(d.Body, func(n ast.Node) bool {
+						switch x := n.(type) {
+						case *ast.AssignStmt:
+							for i, l := range x.Lhs {
+								if id, ok := l.(*ast.Ident); ok && i < len(x.Rhs) && len(x.Lhs) == len(x.Rhs) {
+									if t := exprType(x.Rhs[i]); t != "" {
+										loc[id.Name] = t
+									}
+								}
+							}
+						case *ast.ValueSpec:
+							for i, id := range x.Names {
+								if t := baseType(x.Type); t != "" {
+									loc[id.Name] = t
+								} else if i < len(x.Values) {
+									if t := exprType(x.Values[i]); t != "" {
+										loc[id.Name] = t
+									}
+								}
+							}
+						case *ast.FuncLit:
+							if x.Type.Params != nil {
+								for _, fl := range x.Type.Params.List {
+									for _, n := range fl.Names {
+										loc[n.Name] = baseType(fl.Type)
+									}
+								}
+							}
+						}
+						return true
+					})
+				}
+				g.locals[localKey(p, d.Name.Name, recv)] = loc
+			}
+		}
+	}
+	return g
+}
+
+// Target is a dispatch target: the type that owns the method and how sure
+// the resolution is ("alta", "media" with one implementation of an
+// interface, "baja" with several).
+type Target struct {
+	Type  string
+	Iface string // the interface called, when dispatched
+	Conf  string
+}
+
+// Resolve returns the candidate receiver types of a Go call or method value
+// "a.b.M" written in function fn (receiver type recv) of file p.
+func (g *Index) Resolve(p, fn, recv, callee string) []Target {
+	if g == nil || strings.ContainsAny(callee, "()[]") {
+		return nil
+	}
+	parts := strings.Split(callee, ".")
+	if len(parts) < 2 {
+		return nil
+	}
+	method := parts[len(parts)-1]
+	dir := path.Dir(p)
+	t := g.locals[localKey(p, fn, recv)][parts[0]]
+	if t == "" {
+		t = g.vars[dir][parts[0]]
+	}
+	if t == "" {
+		// pkg.Var.M() — a package-level variable of another package.
+		if len(parts) >= 3 {
+			for _, d := range g.dirNames[parts[0]] {
+				if vt := g.vars[d][parts[1]]; vt != "" {
+					t, parts = vt, parts[1:]
+					break
+				}
+			}
+		}
+	}
+	if t == "" {
+		return nil
+	}
+	for _, field := range parts[1 : len(parts)-1] {
+		ft := g.structs[t][field]
+		if ft == "" {
+			return nil
+		}
+		t = ft
+	}
+	if ms, ok := g.ifaces[t]; ok {
+		impls := g.implementers(t, ms)
+		var out []Target
+		conf := "media"
+		if len(impls) > 1 {
+			conf = "baja"
+		}
+		for _, im := range impls {
+			if g.methods[im][method] {
+				out = append(out, Target{Type: im, Iface: t, Conf: conf})
+			}
+		}
+		return out
+	}
+	if g.methods[t][method] {
+		return []Target{{Type: t, Conf: "alta"}}
+	}
+	// Embedded struct promoting the method.
+	for f, ft := range g.structs[t] {
+		if f == ft && g.methods[ft][method] {
+			return []Target{{Type: ft, Conf: "alta"}}
+		}
+	}
+	return nil
+}
+
+// implementers lists the struct types whose method set covers an interface
+// (by method name), excluding mocks and fakes.
+func (g *Index) implementers(iface string, ms []string) []string {
+	if len(ms) == 0 {
+		return nil
+	}
+	var out []string
+	for t, have := range g.methods {
+		if t == iface {
+			continue
+		}
+		if _, isIface := g.ifaces[t]; isIface {
+			continue
+		}
+		l := strings.ToLower(t)
+		if strings.Contains(l, "mock") || strings.Contains(l, "fake") || strings.Contains(l, "stub") {
+			continue
+		}
+		ok := true
+		for _, m := range ms {
+			if !have[m] {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			out = append(out, t)
+		}
+	}
+	sort.Strings(out)
+	return out
+}

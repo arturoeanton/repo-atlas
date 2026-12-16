@@ -1,0 +1,4 @@
+/apps/ @acme/plataforma
+/packages/ @acme/plataforma
+/services/ @acme/infra
+/libs/ @acme/infra

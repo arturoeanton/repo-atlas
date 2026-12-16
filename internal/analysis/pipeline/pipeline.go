@@ -1,0 +1,468 @@
+// Package pipeline runs the analysis stages over checked-out repos. It never
+// executes code from the analyzed repos: it only reads files and git history.
+package pipeline
+
+import (
+	"context"
+	"fmt"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/arturoeanton/repo-atlas/internal/analysis/codemetrics"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/config"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/datamodel"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/detect"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/findings"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/flows"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/gitlog"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/importance"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/inspect"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/inventory"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/model"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/monorepo"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/people"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/repotype"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/states"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/summary"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/symbols"
+	"github.com/arturoeanton/repo-atlas/internal/graph"
+	"github.com/arturoeanton/repo-atlas/internal/metrics"
+)
+
+// Version identifies the analyzer's rules. Bump it whenever detection changes
+// what a repo yields: AI answers cached for the same commits are keyed by it,
+// so they don't describe a previous (worse) analysis.
+const Version = "2026.12.16-16"
+
+// Stage keys, in order, with their Spanish labels for the UI.
+var Stages = []struct{ Key, Label string }{
+	{"clone", "Clonado"},
+	{"inventory", "Inventario"},
+	{"symbols", "Símbolos y llamadas"},
+	{"graph", "Grafo entre repos"},
+	{"monorepo", "Monorepo"},
+	{"flows", "Flujos"},
+	{"states", "Máquinas de estado"},
+	{"metrics", "Métricas de código"},
+	{"importance", "Importancia de archivos"},
+	{"people", "Personas y contexto"},
+}
+
+// RepoInput is a repo already checked out at Dir.
+type RepoInput struct {
+	Ref model.RepoRef
+	Dir string
+}
+
+// Progress reports stage progress (0-100).
+type Progress func(stage string, pct int, detail string)
+
+// Options tune the pipeline.
+type Options struct {
+	Now        time.Time
+	MaxCommits int
+	// Budget bounds the parse of all the files of a repo (0 = DefaultBudget):
+	// when it runs out the remaining files are skipped and the stage is
+	// reported as partial instead of failing the analysis.
+	Budget time.Duration
+}
+
+// DefaultBudget is the parse budget per repo when Options.Budget is 0.
+const DefaultBudget = 20 * time.Minute
+
+// WorkspaceResult is everything computed for a workspace.
+type WorkspaceResult struct {
+	Repos     []model.RepoResult  `json:"repos"`
+	Topology  graph.Topology      `json:"topology"`
+	Flows     []flows.Flow        `json:"flows"`
+	UseCases  []flows.UseCase     `json:"use_cases"`
+	Theory    importance.Theory   `json:"theory"`
+	Code      metrics.CodeHealth  `json:"code"`
+	DataModel datamodel.DataModel `json:"data_model"`
+	Security  inspect.Inspection  `json:"security"`
+	Quality   inspect.Inspection  `json:"quality"`
+	// Summaries are the «Resumen» cards, one per repo (deterministic).
+	Summaries []summary.Card `json:"summaries"`
+	// People is the «Personas» view: who knows each area, activity and
+	// intent comments, from the git history of the clone.
+	People  people.Workspace             `json:"people"`
+	Sources map[string]map[string][]byte `json:"-"` // repo -> path -> content
+	// Degraded lists, per stage key, what was skipped or failed (a hostile
+	// or pathological repo): the analysis is partial, not failed.
+	Degraded map[string][]string `json:"degraded,omitempty"`
+}
+
+func (ws *WorkspaceResult) degrade(stage string, notes ...string) {
+	if len(notes) == 0 {
+		return
+	}
+	if ws.Degraded == nil {
+		ws.Degraded = map[string][]string{}
+	}
+	ws.Degraded[stage] = append(ws.Degraded[stage], notes...)
+}
+
+// guard runs one stage and turns a panic into a degraded note: a detector
+// that trips on an odd file must not take the whole analysis down.
+func guard(notes *[]string, what string, f func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			*notes = append(*notes, fmt.Sprintf("%s: error interno (%v); resultado parcial", what, r))
+		}
+	}()
+	f()
+}
+
+type partial struct {
+	res     model.RepoResult
+	sources map[string][]byte
+	docs    map[string][]byte // README/LICENSE/Dockerfiles: only for the «Resumen» card
+	dir     string
+	notes   map[string][]string // stage -> degraded notes
+}
+
+// Prepare runs stages 1-3 (inventory, config, facts) for one repo.
+func Prepare(ctx context.Context, in RepoInput) (*partial, error) {
+	return prepare(ctx, in, DefaultBudget)
+}
+
+func prepare(ctx context.Context, in RepoInput, budget time.Duration) (*partial, error) {
+	inv, err := inventory.Run(in.Dir)
+	if err != nil {
+		return nil, fmt.Errorf("inventario de %s: %w", in.Ref.Name, err)
+	}
+	p := &partial{dir: in.Dir, sources: inv.Sources, docs: inv.Docs, notes: map[string][]string{}}
+	p.notes["inventory"] = prefixed(in.Ref.Name, inv.Skipped)
+	p.res.Repo = in.Ref
+	p.res.Inventory = inv.Inventory
+	p.res.Files = inv.Files
+	var cfgNotes []string
+	guard(&cfgNotes, in.Ref.Name+": configuración", func() { p.res.Config = config.Parse(in.Ref.Name, inv.Inventory, inv.Sources) })
+	p.notes["inventory"] = append(p.notes["inventory"], cfgNotes...)
+	if budget <= 0 {
+		budget = DefaultBudget
+	}
+	bctx, cancel := context.WithTimeout(ctx, budget)
+	var skipped []string
+	p.res.Facts, skipped = extractAll(bctx, inv.Sources)
+	cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	p.notes["symbols"] = prefixed(in.Ref.Name, skipped)
+	for _, pp := range inv.Inventory.Protos {
+		p.res.Facts.Protos = append(p.res.Facts.Protos, symbols.ParseProto(pp, inv.Sources[pp]))
+	}
+	return p, nil
+}
+
+func prefixed(repo string, notes []string) []string {
+	out := make([]string, 0, len(notes))
+	for _, n := range notes {
+		out = append(out, repo+": "+n)
+	}
+	return out
+}
+
+// extractAll parses the files in parallel. A file that panics the
+// extractor, exceeds symbols.MaxParseTime or arrives after ctx's budget is
+// skipped and reported, never fatal.
+func extractAll(ctx context.Context, src map[string][]byte) (model.Facts, []string) {
+	paths := make([]string, 0, len(src))
+	for p := range src {
+		if symbols.LangKeyForPath(p) != "" {
+			paths = append(paths, p)
+		}
+	}
+	sort.Strings(paths)
+	results := make([]model.Facts, len(paths))
+	failed := make([]bool, len(paths))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, runtime.GOMAXPROCS(0))
+	notStarted := 0
+	for i, p := range paths {
+		if ctx.Err() != nil {
+			notStarted = len(paths) - i
+			break
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int, p string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			defer func() {
+				if recover() != nil {
+					failed[i] = true
+				}
+			}()
+			f, err := symbols.ExtractFileCtx(ctx, symbols.LangKeyForPath(p), p, src[p])
+			if err == nil {
+				results[i] = f
+			} else {
+				failed[i] = true
+			}
+		}(i, p)
+	}
+	wg.Wait()
+	var notes []string
+	var bad []string
+	for i, f := range failed {
+		if f {
+			bad = append(bad, paths[i])
+		}
+	}
+	if len(bad) > 0 {
+		ex := bad[:min(len(bad), 3)]
+		notes = append(notes, fmt.Sprintf("%d archivos no se pudieron parsear a tiempo (p. ej. %s)", len(bad), strings.Join(ex, ", ")))
+	}
+	if notStarted > 0 {
+		notes = append(notes, fmt.Sprintf("se agotó el tiempo de análisis: %d archivos sin parsear", notStarted))
+	}
+	var all model.Facts
+	for _, f := range results {
+		all.Functions = append(all.Functions, f.Functions...)
+		all.Calls = append(all.Calls, f.Calls...)
+		all.Annotations = append(all.Annotations, f.Annotations...)
+		all.Imports = append(all.Imports, f.Imports...)
+		all.Enums = append(all.Enums, f.Enums...)
+		all.Consts = append(all.Consts, f.Consts...)
+		all.Classes = append(all.Classes, f.Classes...)
+	}
+	return all, notes
+}
+
+// Finish runs the per-repo stages that need the workspace proto index.
+func Finish(ctx context.Context, p *partial, protos detect.ProtoIndex, opts Options) model.RepoResult {
+	r := p.res
+	name := r.Repo.Name
+	if p.notes == nil {
+		p.notes = map[string][]string{}
+	}
+	var notes []string
+	guard(&notes, name+": detección", func() {
+		d := detect.Run(detect.Input{Repo: name, Facts: r.Facts, Config: r.Config, Inv: r.Inventory, Protos: protos, Sources: p.sources})
+		r.Entries, r.Outbounds, r.StatusCodes = d.Entries, d.Outbounds, d.StatusCodes
+	})
+	guard(&notes, name+": tipo de repo", func() { r.Type = repotype.Classify(r.Inventory, p.sources, r.Entries) })
+	guard(&notes, name+": hallazgos", func() {
+		r.Findings = findings.Run(findings.Input{Repo: name, Kind: r.Type.Kind, Inv: r.Inventory, Facts: r.Facts, Entries: r.Entries, Outbounds: r.Outbounds, Sources: p.sources})
+	})
+	p.notes["symbols"] = append(p.notes["symbols"], notes...)
+	notes = nil
+	guard(&notes, name+": monorepo", func() {
+		r.Monorepo = monorepo.Run(monorepo.Input{Repo: name, Inv: r.Inventory, Facts: r.Facts, Files: r.Files, Sources: p.sources, Dir: p.dir})
+		if r.Monorepo == nil {
+			r.Type = repotype.WithoutPackages(r.Type, r.Inventory, r.Entries)
+		}
+	})
+	p.notes["monorepo"] = append(p.notes["monorepo"], notes...)
+	notes = nil
+	guard(&notes, name+": máquinas de estado", func() { r.StateMachines = states.Run(name, r.Facts, p.sources) })
+	p.notes["states"] = append(p.notes["states"], notes...)
+	notes = nil
+	guard(&notes, name+": métricas", func() { r.Code = codemetrics.Compute(r.Files, r.Facts, p.sources) })
+	r.Git = gitlog.Read(ctx, p.dir, opts.Now, opts.MaxCommits)
+	if sha := gitlog.HeadSHA(ctx, p.dir); sha != "" {
+		r.CommitSHA = sha
+	}
+	var full bool
+	r.TestRefs, full = testRefs(r, p.sources)
+	if !full {
+		notes = append(notes, name+": referencias desde tests incompletas (repo demasiado grande)")
+	}
+	p.notes["metrics"] = append(p.notes["metrics"], notes...)
+	ensureSlices(&r)
+	return r
+}
+
+// maxTestRefScan bounds testRefs (handlers × bytes of tests): a repo with
+// thousands of routes and of test files would otherwise take hours.
+const maxTestRefScan = 4 << 30
+
+// testRefs counts, per handler, the test files that mention it. full is
+// false when the scan budget ran out.
+func testRefs(r model.RepoResult, src map[string][]byte) (out map[string]int, full bool) {
+	out = map[string]int{}
+	var tests []string
+	for _, f := range r.Files {
+		if f.Test {
+			if b, ok := src[f.Path]; ok {
+				tests = append(tests, string(b))
+			}
+		}
+	}
+	scanned := 0
+	for _, e := range r.Entries {
+		if e.Handler == "" || len(e.Handler) < 4 {
+			continue
+		}
+		if _, done := out[e.Handler]; done {
+			continue
+		}
+		n := 0
+		for _, t := range tests {
+			if scanned += len(t); scanned > maxTestRefScan {
+				return out, false
+			}
+			if strings.Contains(t, e.Handler) {
+				n++
+			}
+		}
+		out[e.Handler] = n
+	}
+	return out, true
+}
+
+func ensureSlices(r *model.RepoResult) {
+	if r.Entries == nil {
+		r.Entries = []model.Entry{}
+	}
+	if r.Outbounds == nil {
+		r.Outbounds = []model.Outbound{}
+	}
+	if r.Findings == nil {
+		r.Findings = []model.Finding{}
+	}
+	if r.StateMachines == nil {
+		r.StateMachines = []model.StateMachine{}
+	}
+}
+
+// Run analyzes a set of repos together.
+func Run(ctx context.Context, inputs []RepoInput, opts Options, progress Progress) (*WorkspaceResult, error) {
+	if opts.Now.IsZero() {
+		opts.Now = time.Now()
+	}
+	if progress == nil {
+		progress = func(string, int, string) {}
+	}
+	var parts []*partial
+	for i, in := range inputs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		progress("inventory", (i*100)/len(inputs), in.Ref.Name)
+		p, err := prepare(ctx, in, opts.Budget)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, p)
+		progress("symbols", ((i+1)*100)/len(inputs), in.Ref.Name)
+	}
+	progress("inventory", 100, "")
+	protos := detect.ProtoIndex{}
+	for _, p := range parts {
+		for _, pf := range p.res.Facts.Protos {
+			for _, s := range pf.Services {
+				for _, rpc := range s.RPCs {
+					rpc.RepoName = p.res.Repo.Name
+					protos[s.Name] = append(protos[s.Name], rpc)
+				}
+			}
+		}
+	}
+	ws := &WorkspaceResult{Sources: map[string]map[string][]byte{}}
+	for _, p := range parts {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		r := Finish(ctx, p, protos, opts)
+		ws.Repos = append(ws.Repos, r)
+		ws.Sources[r.Repo.Name] = p.sources
+		for _, st := range Stages {
+			ws.degrade(st.Key, p.notes[st.Key]...)
+		}
+	}
+	progress("symbols", 100, "")
+	progress("monorepo", 100, "")
+	progress("states", 100, "")
+	var notes []string
+	guard(&notes, "grafo", func() { ws.Topology = graph.Build(ws.Repos) })
+	ws.degrade("graph", notes...)
+	progress("graph", 100, "")
+	notes = nil
+	guard(&notes, "flujos", func() { ws.Flows = flows.BuildWithSources(ws.Repos, ws.Topology, ws.Sources) })
+	guard(&notes, "casos de uso", func() { ws.UseCases = flows.UseCases(ws.Repos, ws.Topology, ws.Flows) })
+	guard(&notes, "modelo de datos", func() { ws.DataModel = datamodel.Build(ws.Repos, ws.Sources, ws.Topology) })
+	ws.degrade("flows", notes...)
+	progress("flows", 100, "")
+	// Fan-in/out and health need the graph.
+	for i := range ws.Repos {
+		r := &ws.Repos[i]
+		in, out := map[string]bool{}, map[string]bool{}
+		id := graph.RepoNodeID(r.Repo.Name)
+		for _, e := range ws.Topology.Edges {
+			if e.To == id {
+				in[e.From] = true
+			}
+			if e.From == id {
+				out[e.To] = true
+			}
+		}
+		r.Code.FanIn, r.Code.FanOut = len(in), len(out)
+		all := append([]model.Finding{}, r.Findings...)
+		for _, sm := range r.StateMachines {
+			all = append(all, sm.Alerts...)
+		}
+		if r.Monorepo != nil {
+			all = append(all, r.Monorepo.Findings...)
+		}
+		r.Code.Health, r.Code.HealthDetail = codemetrics.Health(r.Code, r.Git, all)
+	}
+	ws.Code = metrics.BuildCodeHealth(ws.Repos)
+	progress("metrics", 100, "")
+	notes = nil
+	guard(&notes, "importancia", func() { ws.Theory = importance.Build(ws.Repos, ws.Topology, ws.Flows) })
+	// Inspections («Seguridad» and «Calidad»): static rules over the sources,
+	// the facts and the data model (sql-concat is shared with «Datos»).
+	guard(&notes, "seguridad", func() { ws.Security = inspect.Security(ws.Repos, ws.Sources, ws.DataModel) })
+	guard(&notes, "calidad", func() { ws.Quality = inspect.Quality(ws.Repos, ws.Sources) })
+	// README/LICENSE/Dockerfiles join the stored sources only now: the
+	// detectors above never see them (a README sample is not a route), but
+	// the card and the citation viewer do.
+	for _, p := range parts {
+		src := ws.Sources[p.res.Repo.Name]
+		for k, v := range p.docs {
+			if _, ok := src[k]; !ok && src != nil {
+				src[k] = v
+			}
+		}
+	}
+	guard(&notes, "resumen", func() {
+		ws.Summaries = summary.BuildAll(ws.Repos, ws.Sources, ws.DataModel, ws.Topology, ws.Theory)
+	})
+	ws.degrade("importance", notes...)
+	progress("importance", 100, "")
+	// «Personas»: git blame and history of each checkout (still on disk).
+	notes = nil
+	ws.People.Repos = make([]people.Repo, 0, len(parts))
+	for i, p := range parts {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		progress("people", i*100/len(parts), p.res.Repo.Name)
+		r := ws.Repos[i]
+		pr := people.Repo{Repo: r.Repo.Name}
+		guard(&notes, "personas de "+r.Repo.Name, func() {
+			pr = people.Analyze(ctx, people.Input{Repo: r.Repo.Name, Dir: p.dir, Files: r.Files, Sources: ws.Sources[r.Repo.Name],
+				Entries: r.Entries, Outbounds: r.Outbounds, Functions: r.Facts.Functions, CodeOwners: r.Inventory.CodeOwners},
+				people.Options{Now: opts.Now, MaxCommits: opts.MaxCommits})
+		})
+		if pr.BudgetHit {
+			notes = append(notes, fmt.Sprintf("personas de %s: se alcanzó el tiempo máximo de git blame; se analizaron %d archivos", r.Repo.Name, pr.BlamedFiles))
+		}
+		ws.People.Repos = append(ws.People.Repos, pr)
+	}
+	ws.degrade("people", notes...)
+	progress("people", 100, "")
+	if ws.Flows == nil {
+		ws.Flows = []flows.Flow{}
+	}
+	if ws.UseCases == nil {
+		ws.UseCases = []flows.UseCase{}
+	}
+	return ws, nil
+}

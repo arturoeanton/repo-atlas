@@ -1,0 +1,63 @@
+{
+ "framework": "grpc-gateway",
+ "endpoints": [
+  {
+   "method": "GET",
+   "route": "/v1/orders/{order_id}",
+   "handler": "Server.GetOrder"
+  },
+  {
+   "method": "POST",
+   "route": "/v1/orders",
+   "handler": "Server.CreateOrder"
+  },
+  {
+   "method": "GET",
+   "route": "/v1/orders",
+   "handler": "Server.ListOrders"
+  },
+  {
+   "method": "GET",
+   "route": "/v1/customers/{customer_id}/orders",
+   "handler": "Server.ListOrders"
+  },
+  {
+   "method": "GRPC",
+   "route": "OrderService/GetOrder",
+   "handler": "Server.GetOrder"
+  },
+  {
+   "method": "GRPC",
+   "route": "OrderService/CreateOrder",
+   "handler": "Server.CreateOrder"
+  },
+  {
+   "method": "GRPC",
+   "route": "OrderService/ListOrders",
+   "handler": "Server.ListOrders"
+  },
+  {
+   "method": "GRPC",
+   "route": "OrderService/Ping",
+   "handler": "Server.Ping"
+  }
+ ],
+ "flows": [
+  {
+   "endpoint": "GET /v1/orders/{order_id}",
+   "steps": [
+    "Repo.Get",
+    "DB"
+   ]
+  },
+  {
+   "endpoint": "POST /v1/orders",
+   "steps": [
+    "Repo.Insert",
+    "DB"
+   ]
+  }
+ ],
+ "not_endpoints": [],
+ "notes": "HTTP bindings from google.api.http map to the gRPC method; Ping has no HTTP binding."
+}

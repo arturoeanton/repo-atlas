@@ -1,0 +1,14 @@
+web/node_modules
+web/dist
+web/test-results
+web/playwright-report
+mock
+.git
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+.DS_Store

@@ -1,0 +1,22 @@
+{
+  "framework": "hapi",
+  "endpoints": [
+    {"method": "GET", "route": "/books/{id}", "handler": "getBook"},
+    {"method": "POST", "route": "/books", "handler": "saveBook"},
+    {"method": "PUT", "route": "/books", "handler": "saveBook"},
+    {"method": "GET", "route": "/books", "handler": "listBooks"},
+    {"method": "ANY", "route": "/{any}", "handler": ""},
+    {"method": "GET", "route": "/v1/authors", "handler": "listAuthors"},
+    {"method": "DELETE", "route": "/v1/authors/{authorId}", "handler": "deleteAuthor"}
+  ],
+  "flows": [
+    {"endpoint": "GET /books/{id}", "steps": ["bookService.getBook", "DB"]},
+    {"endpoint": "POST /books", "steps": ["bookService.saveBook", "DB"]},
+    {"endpoint": "GET /books", "steps": ["bookService.listBooks", "DB"]}
+  ],
+  "not_endpoints": [
+    "GET https://openlibrary.org/authors.json (@hapi/wreck http client)",
+    "DELETE /books/{id} (commented out)"
+  ],
+  "notes": "server.route() receives an array exported from another module. method: ['POST','PUT'] -> one endpoint per verb. GET /books puts its handler inside `options: { handler }` instead of top-level. method: '*' is hapi's catch-all verb -> ANY; path '/{any*}' is a multi-segment wildcard param, normalised to {any}. The authors plugin is registered with { routes: { prefix: '/v1' } } so its routes become /v1/authors and /v1/authors/{authorId}. hapi path params already use {name}. Sequelize Book.findByPk/upsert/findAll = DB."
+}

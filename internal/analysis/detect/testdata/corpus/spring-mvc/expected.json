@@ -1,0 +1,83 @@
+{
+ "framework": "Spring MVC",
+ "endpoints": [
+  {
+   "method": "GET",
+   "route": "/api/users/{id}",
+   "handler": "UserController.getUser"
+  },
+  {
+   "method": "POST",
+   "route": "/api/users",
+   "handler": "UserController.createUser"
+  },
+  {
+   "method": "GET",
+   "route": "/api/products",
+   "handler": "BaseCrudController.list"
+  },
+  {
+   "method": "GET",
+   "route": "/api/products/{id}",
+   "handler": "BaseCrudController.get"
+  },
+  {
+   "method": "GET",
+   "route": "/api/orders",
+   "handler": "OrderController.list"
+  },
+  {
+   "method": "POST",
+   "route": "/api/orders/import",
+   "handler": "OrderController.importOrders"
+  },
+  {
+   "method": "POST",
+   "route": "/api/orders/bulk",
+   "handler": "OrderController.importOrders"
+  },
+  {
+   "method": "GET",
+   "route": "/api/orders/rates",
+   "handler": "OrderController.rates"
+  },
+  {
+   "method": "GET",
+   "route": "/api/v2/reports/daily",
+   "handler": "ReportController.daily"
+  },
+  {
+   "method": "ANY",
+   "route": "/api/v2/reports/export",
+   "handler": "ReportController.export"
+  }
+ ],
+ "flows": [
+  {
+   "endpoint": "GET /api/users/{id}",
+   "steps": [
+    "UserService.findById",
+    "DB"
+   ]
+  },
+  {
+   "endpoint": "POST /api/orders/import",
+   "steps": [
+    "OrderService.saveAll",
+    "DB"
+   ]
+  },
+  {
+   "endpoint": "GET /api/orders",
+   "steps": [
+    "OrderService.findAll",
+    "DB"
+   ]
+  }
+ ],
+ "not_endpoints": [
+  "GET https://rates.example.com/v1/latest (RestTemplate client)",
+  "GET /test-only (src/test)"
+ ],
+ "notes": "Mappings declared on the UserApi interface are inherited by UserController; BaseCrudController mappings are served under ProductController's /api/products; ${api.prefix} resolves from application.yml."
+}

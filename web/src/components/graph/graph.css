@@ -1,0 +1,82 @@
+/* Graph views (topology, monorepo): card, canvas, nodes, legend, inspector. Values follow mock/*.dc.html. */
+
+.gv-split { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+.gv-card { flex: 999 1 680px; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.gv-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+.gv-card-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+.gv-card-title h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.gv-card-title span { font-size: 13px; color: var(--text-2); }
+.gv-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.gv-legend-item { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
+.gv-legend-box { width: 14px; height: 14px; border: 2px solid var(--accent); border-radius: 4px; }
+.gv-link-btn { background: none; border: 0; padding: 0; font-size: 13px; color: var(--accent); cursor: pointer; }
+.gv-link-btn:hover { color: var(--accent-hover); text-decoration: underline; }
+
+.gv-canvas { position: relative; height: 540px; background-color: var(--surface); }
+.gv-canvas .react-flow__node { cursor: pointer; }
+.gv-canvas .react-flow__node:focus-visible { outline: none; }
+.gv-canvas .react-flow__node:focus-visible .gv-node { outline: 2px solid var(--accent); outline-offset: 3px; }
+.gv-canvas .react-flow__edge { cursor: pointer; }
+.gv-canvas .react-flow__edge:focus-visible { outline: none; }
+.gv-canvas .react-flow__edge:focus-visible .react-flow__edge-path,
+.gv-canvas .react-flow__edge.selected .react-flow__edge-path { stroke-width: 3; }
+.gv-canvas .react-flow__controls { box-shadow: none; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.gv-canvas .react-flow__controls-button { width: 28px; height: 28px; border-bottom-color: var(--border); }
+.gv-canvas .react-flow__controls-button svg { fill: var(--text-2); }
+.gv-canvas .react-flow__attribution { background: transparent; font-size: 10px; }
+.gv-canvas .react-flow__attribution a { color: var(--text-2); }
+.gv-canvas .react-flow__handle { opacity: 0; pointer-events: none; width: 1px; height: 1px; min-width: 0; min-height: 0; border: 0; }
+.gv-canvas .react-flow__edge-textbg { fill: var(--surface); }
+
+/* Node card */
+.gv-node { box-sizing: border-box; padding: 8px 12px; display: flex; align-items: center; gap: 8px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px; font-size: 14px; line-height: 18px; color: var(--text); box-shadow: 0 1px 2px rgba(14, 17, 22, 0.06); transition: opacity 120ms; }
+.gv-node b { font-weight: 600; }
+.gv-node-text { min-width: 0; }
+.gv-node-text b, .gv-node-sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gv-node-sub { font-size: 12px; color: var(--text-2); }
+.gv-node-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.gv-node.is-infra { background: #F8F9FB; border: 1px dashed #B8C0CC; }
+.gv-node.is-selected, .gv-node.is-source { border: 2px solid var(--accent); padding: 7px 11px; box-shadow: 0 0 0 4px rgba(47, 91, 234, 0.14); }
+.gv-node.is-affected { border: 2px solid #D97706; padding: 7px 11px; box-shadow: 0 0 0 4px rgba(217, 119, 6, 0.16); }
+.gv-node.is-dimmed { opacity: 0.55; box-shadow: none; }
+.gv-node-badge { margin-left: auto; flex: none; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 999px; }
+
+/* Monorepo layer band */
+.gv-band { box-sizing: border-box; background: #F8F9FB; border: 1px solid #ECEFF3; border-radius: 12px; pointer-events: none; }
+.gv-band-label { font-size: 13px; line-height: 18px; color: var(--text-2); pointer-events: none; }
+.gv-band-label code { font-size: 13px; font-weight: 600; color: var(--text); }
+.gv-canvas .react-flow__node-band, .gv-canvas .react-flow__node-bandLabel { cursor: default; }
+
+/* Inspector / side panel */
+.gv-aside { container-type: inline-size; flex: 1 1 300px; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px; }
+.gv-aside-body { display: flex; flex-direction: column; gap: 16px; }
+.gv-eyebrow { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-2); }
+.gv-title { margin: 0; font-size: 20px; line-height: 26px; font-weight: 700; overflow-wrap: anywhere; }
+.gv-field { display: flex; flex-direction: column; gap: 2px; }
+.gv-field-label { font-size: 12px; color: var(--text-2); }
+.gv-field-value { font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.gv-field-value code { font-size: 13px; }
+.gv-sep { height: 1px; background: var(--border); }
+.gv-list { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 4px; }
+.gv-list li { font-size: 12px; line-height: 18px; }
+.gv-list .code-ref { color: var(--text); }
+.gv-finding { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.gv-finding-title { font-size: 13px; line-height: 19px; }
+.gv-finding .code-ref { color: var(--text-2); }
+.gv-sev { display: inline-block; align-self: flex-start; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
+.gv-row { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
+.gv-row > span:first-child { color: var(--text-2); }
+.gv-row > span:last-child { font-weight: 600; text-align: right; }
+.gv-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.gv-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.gv-chips code { font-size: 12px; padding: 3px 8px; border-radius: 6px; background: #F1F3F6; }
+.gv-langbar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--surface-2); }
+.gv-langs { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; }
+.gv-langs span { display: inline-flex; align-items: center; gap: 6px; }
+
+/* When the inspector wraps below a wide graph (agent panel open), use columns. */
+@container (min-width: 640px) {
+  .gv-aside-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; row-gap: 16px; align-items: start; }
+  .gv-aside-body > .gv-wide { grid-column: 1 / -1; }
+  .gv-aside-body > .gv-sep { display: none; }
+}

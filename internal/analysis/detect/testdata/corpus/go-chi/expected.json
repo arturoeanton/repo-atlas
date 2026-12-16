@@ -1,0 +1,28 @@
+{
+  "framework": "chi",
+  "endpoints": [
+    {"method": "GET", "route": "/healthz", "handler": "healthz"},
+    {"method": "GET", "route": "/api/v1/users", "handler": "UserHandler.List"},
+    {"method": "POST", "route": "/api/v1/users", "handler": "UserHandler.Create"},
+    {"method": "GET", "route": "/api/v1/users/{userID}", "handler": "UserHandler.Get"},
+    {"method": "PUT", "route": "/api/v1/users/{userID}", "handler": "UserHandler.Update"},
+    {"method": "DELETE", "route": "/api/v1/users/{userID}", "handler": "UserHandler.Delete"},
+    {"method": "GET", "route": "/api/v1/me", "handler": "UserHandler.Me"},
+    {"method": "GET", "route": "/admin/stats", "handler": "AdminHandler.Stats"},
+    {"method": "POST", "route": "/admin/users/{userID}/ban", "handler": "AdminHandler.BanUser"}
+  ],
+  "flows": [
+    {"endpoint": "GET /api/v1/users/{userID}", "steps": ["UserService.GetByID", "UserRepository.FindByID", "DB"]},
+    {"endpoint": "POST /api/v1/users", "steps": ["UserService.Create", "UserRepository.Insert", "DB"]},
+    {"endpoint": "DELETE /api/v1/users/{userID}", "steps": ["UserService.Delete", "UserRepository.DeleteByID", "DB"]},
+    {"endpoint": "GET /admin/stats", "steps": ["UserService.Count", "UserRepository.Count", "DB"]}
+  ],
+  "not_endpoints": [
+    "GET /test/echo/{word} (registered only in internal/httpapi/router_test.go)",
+    "GET /api/v1/legacy-users (commented out in router.go)",
+    "UserHandler.UserCtx (middleware via r.Use, not a handler)",
+    "GET /stats, POST /users/{userID}/ban without the /admin mount prefix (admin.Router is mounted at /admin from another package)",
+    "GET /api/v1/users/ or /api/v1/users/{userID}/ with trailing slash (chi r.Route + Get(\"/\") collapses to the prefix)"
+  ],
+  "notes": "Prefixes come from constants APIPrefix/APIVersion/UsersPath in the same file. Nested r.Route closures compose; r.Get(\"/\") inside a Route is the bare prefix. r.Group adds middleware but no path prefix (/api/v1/me). r.With(mw).Post(...) is a normal route with inline middleware. r.Mount(\"/admin\", admin.Router(ah)) mounts a sub-router built in package internal/admin (different file+package); its routes get the /admin prefix. Free function handler written by its name (healthz). Path params keep the chi name {userID}."
+}

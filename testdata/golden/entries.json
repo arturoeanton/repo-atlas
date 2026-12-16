@@ -1,0 +1,22 @@
+[
+  "api-gateway http POST /admin/reindex -\u003e reindex @ api-gateway/internal/routes/admin.go:12",
+  "api-gateway http POST /v1/invoices -\u003e CreateInvoice @ api-gateway/internal/routes/invoices.go:23",
+  "api-gateway http POST /v1/invoices/{id}/void -\u003e VoidInvoice @ api-gateway/internal/routes/invoices.go:24",
+  "api-gateway http POST /v1/payments -\u003e RegisterPayment @ api-gateway/internal/routes/invoices.go:25",
+  "api-gateway http GET /v1/portfolio -\u003e GetPortfolio @ api-gateway/internal/routes/invoices.go:26",
+  "api-gateway http GET /auth/callback -\u003e AuthCallback @ api-gateway/internal/routes/invoices.go:27",
+  "billing-service consumer factura.emitida -\u003e ExecuteAsync @ billing-service/Consumers/InvoiceIssuedConsumer.cs:21",
+  "billing-service http GET /v1/payments/{id} -\u003e GetPayment @ billing-service/Controllers/PaymentsController.cs:17",
+  "billing-service grpc PaymentService RegisterPayment -\u003e RegisterPayment @ billing-service/Grpc/PaymentGrpcService.cs:16",
+  "billing-service http GET /healthz -\u003e @ billing-service/Program.cs:16",
+  "invoices-core grpc InvoiceService CreateInvoice -\u003e createInvoice @ invoices-core/src/main/java/com/acme/invoices/grpc/InvoiceGrpcService.java:20",
+  "invoices-core grpc InvoiceService VoidInvoice -\u003e voidInvoice @ invoices-core/src/main/java/com/acme/invoices/grpc/InvoiceGrpcService.java:28",
+  "invoices-core cron 0 0 3 * * * -\u003e reopenBroken @ invoices-core/src/main/java/com/acme/invoices/jobs/InvoiceRepairJob.java:19",
+  "ml-scoring http POST /score -\u003e score @ ml-scoring/app/main.py:10",
+  "ml-scoring http GET /portfolio/{customer_id} -\u003e portfolio @ ml-scoring/app/main.py:15",
+  "ml-scoring cron cron hour=2 -\u003e nightly_recalculation @ ml-scoring/app/main.py:25",
+  "ml-scoring http POST /models/reload -\u003e reload_model @ ml-scoring/app/main.py:32",
+  "platform-monorepo http GET /users/{id} -\u003e findOne @ platform-monorepo/apps/api/src/users/users.controller.ts:6",
+  "platform-monorepo http POST /users -\u003e create @ platform-monorepo/apps/api/src/users/users.controller.ts:11",
+  "platform-monorepo http GET /api/health -\u003e GET @ platform-monorepo/apps/web/app/api/health/route.ts:1"
+]

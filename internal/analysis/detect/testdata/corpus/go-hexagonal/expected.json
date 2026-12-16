@@ -1,0 +1,21 @@
+{
+  "framework": "net/http",
+  "endpoints": [
+    {"method": "GET", "route": "/orders/{id}", "handler": "OrderHandler.GetOrder"},
+    {"method": "POST", "route": "/orders", "handler": "OrderHandler.CreateOrder"},
+    {"method": "POST", "route": "/orders/{id}/pay", "handler": "OrderHandler.PayOrder"},
+    {"method": "ANY", "route": "/version", "handler": "versionHandler"}
+  ],
+  "flows": [
+    {"endpoint": "GET /orders/{id}", "steps": ["OrderUseCase.GetOrder", "OrderRepository.Get", "PostgresOrderRepository.Get", "DB"]},
+    {"endpoint": "POST /orders", "steps": ["OrderUseCase.PlaceOrder", "OrderRepository.Save", "PostgresOrderRepository.Save", "DB"]},
+    {"endpoint": "POST /orders/{id}/pay", "steps": ["OrderUseCase.PayOrder", "OrderRepository.Get", "PostgresOrderRepository.Get", "DB", "PaymentGateway.Charge", "StripeGateway.Charge", "OrderRepository.Save", "PostgresOrderRepository.Save", "DB"]}
+  ],
+  "not_endpoints": [
+    "GET https://api.stripe.com/v1/balance (http.Get client call in StripeGateway.Ping)",
+    "POST https://api.stripe.com/v1/charges (http client request in StripeGateway.Charge)",
+    "GET /test/items/{id} (registered only in order_handler_test.go)",
+    "MockOrderRepository.Get / MockOrderRepository.Save (mock implementation of ports.OrderRepository; must never be chosen as the flow implementation)"
+  ],
+  "notes": "Go 1.22 ServeMux patterns: \"GET /orders/{id}\" carries method + wildcard; a pattern without method (\"/version\") matches every verb -> ANY. Note GET patterns also serve HEAD; not listed separately. Handler holds *usecases.OrderUseCase (concrete); use case holds ports.OrderRepository / ports.PaymentGateway (interfaces). Two implementations of OrderRepository exist: PostgresOrderRepository (wired in cmd/server/main.go) and MockOrderRepository under internal/ports/mocks (test double) -> the flow must resolve to Postgres. Interface steps are written PortInterface.Method followed by Impl.Method."
+}

@@ -1,0 +1,22 @@
+{
+  "framework": "koa",
+  "endpoints": [
+    {"method": "GET", "route": "/", "handler": ""},
+    {"method": "GET", "route": "/api/ping", "handler": ""},
+    {"method": "GET", "route": "/api/items", "handler": "listItems"},
+    {"method": "GET", "route": "/api/items/{id}", "handler": ""},
+    {"method": "POST", "route": "/api/items", "handler": "createItem"},
+    {"method": "DELETE", "route": "/api/items/{id}", "handler": "deleteItem"}
+  ],
+  "flows": [
+    {"endpoint": "GET /api/items/{id}", "steps": ["itemService.getItem", "DB"]},
+    {"endpoint": "GET /api/items", "steps": ["itemService.listItems", "DB"]},
+    {"endpoint": "POST /api/items", "steps": ["itemService.createItem", "DB", "itemService.notifySlack"]},
+    {"endpoint": "DELETE /api/items/{id}", "steps": ["itemService.deleteItem", "DB"]}
+  ],
+  "not_endpoints": [
+    "POST https://hooks.slack.com/services/... (fetch http client)",
+    "PATCH /api/items/:id (commented out)"
+  ],
+  "notes": "@koa/router: `new Router({ prefix: '/api' })`; nested router mounted with api.use('/items', itemsRouter.routes(), itemsRouter.allowedMethods()) -> /api/items/...; router.get('/') nested under /api/items is served at /api/items (non-strict). router.del is the alias for DELETE. GET /api/items/{id} uses an inline async arrow handler (handler \"\") that still calls itemService.getItem. A second, prefix-less Router `pub` serves GET /. allowedMethods() adds automatic 405/501/OPTIONS handling - not listed; HEAD for GET not listed. notifySlack is a non-exported helper called from createItem (outbound HTTP, no DB)."
+}

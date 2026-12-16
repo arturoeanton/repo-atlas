@@ -1,0 +1,12 @@
+{
+  "name": "fastify-users",
+  "version": "0.3.0",
+  "main": "src/server.js",
+  "scripts": { "start": "node src/server.js", "test": "node --test" },
+  "dependencies": {
+    "fastify": "^4.27.0",
+    "knex": "^3.1.0",
+    "pg": "^8.11.5",
+    "undici": "^6.18.0"
+  }
+}

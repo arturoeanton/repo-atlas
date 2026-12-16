@@ -1,0 +1,63 @@
+{
+ "framework": "FastAPI",
+ "endpoints": [
+  {
+   "method": "GET",
+   "route": "/health",
+   "handler": "health"
+  },
+  {
+   "method": "GET",
+   "route": "/api/v1/users/me",
+   "handler": "read_me"
+  },
+  {
+   "method": "GET",
+   "route": "/api/v1/users/{user_id}",
+   "handler": "get_user"
+  },
+  {
+   "method": "POST",
+   "route": "/api/v1/users",
+   "handler": "create_user"
+  },
+  {
+   "method": "GET",
+   "route": "/api/v1/items",
+   "handler": "list_items"
+  },
+  {
+   "method": "GET",
+   "route": "/api/v1/items/featured",
+   "handler": "featured"
+  },
+  {
+   "method": "GET",
+   "route": "/api/v1/items/top",
+   "handler": "featured"
+  }
+ ],
+ "flows": [
+  {
+   "endpoint": "GET /api/v1/users/{user_id}",
+   "steps": [
+    "get_user",
+    "find_by_id",
+    "DB"
+   ]
+  },
+  {
+   "endpoint": "GET /api/v1/items",
+   "steps": [
+    "list_items",
+    "all_items",
+    "DB"
+   ]
+  }
+ ],
+ "not_endpoints": [
+  "GET https://prices.example.com/api/latest (httpx)",
+  "GET /test-only (tests/)"
+ ],
+ "notes": "include_router prefix + APIRouter prefix; POST '/' under /users serves /api/v1/users (trailing slash dropped in the convention)."
+}

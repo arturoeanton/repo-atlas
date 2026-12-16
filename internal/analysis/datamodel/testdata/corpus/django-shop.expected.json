@@ -1,0 +1,26 @@
+{
+  "engine": "postgres",
+  "tables": {
+    "shop_category": {"id": "pk", "created_at": "!null", "name": "!null", "slug": "!null unique", "parent_id": "null fk=shop_category.id"},
+    "shop_tag": {"id": "pk", "label": "!null unique"},
+    "catalog_product": {"id": "pk", "created_at": "!null", "category_id": "!null fk=shop_category.id", "name": "!null", "price": "!null"},
+    "catalog_product_tags": {"id": "pk", "product_id": "!null fk=catalog_product.id", "tag_id": "!null fk=shop_tag.id"},
+    "shop_customer": {"id": "pk", "user_id": "!null unique", "phone": "!null", "birth_date": "null", "email_template": "!null"},
+    "shop_order": {"id": "pk", "created_at": "!null", "customer_id": "!null fk=shop_customer.id"},
+    "shop_orderitem": {"id": "pk", "order_id": "!null fk=shop_order.id", "product_id": "!null fk=catalog_product.id", "quantity": "!null"}
+  },
+  "relations": [
+    "shop_category.parent_id->shop_category.id N:1",
+    "catalog_product.category_id->shop_category.id N:1",
+    "catalog_product_tags.product_id->catalog_product.id N:1",
+    "catalog_product_tags.tag_id->shop_tag.id N:1",
+    "shop_order.customer_id->shop_customer.id N:1",
+    "shop_orderitem.order_id->shop_order.id N:1",
+    "shop_orderitem.product_id->catalog_product.id N:1"
+  ],
+  "queries": {"read": 2, "write": 1},
+  "sensitive": [
+    "pii-column shop_customer.phone", "pii-column shop_customer.birth_date",
+    "sql-concat catalog_product"
+  ]
+}

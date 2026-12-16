@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package acme.payments;
+
+option csharp_namespace = "Acme.Contracts.Payments";
+
+service PaymentService {
+  rpc RegisterPayment(RegisterPaymentRequest) returns (Payment);
+}
+
+message RegisterPaymentRequest {
+  string invoice_id = 1;
+  int64 amount_cents = 2;
+  string method = 3;
+}
+
+message Payment {
+  string id = 1;
+  string invoice_id = 2;
+  string state = 3;
+}

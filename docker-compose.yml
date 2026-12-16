@@ -1,0 +1,70 @@
+# docker compose up  →  postgres, api, worker and web (http://localhost:5173)
+# Then: make seed-demo   (loads the "acme" demo workspace from testdata)
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: repoatlas
+      POSTGRES_PASSWORD: repoatlas
+      POSTGRES_DB: repoatlas
+    # Loopback only: the dev password must not be reachable from the network.
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U repoatlas"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build: { context: ., dockerfile: Dockerfile, target: runtime }
+    command: ["api", "serve"]
+    env_file: [{ path: .env, required: false }]
+    environment: &appenv
+      # Local development stack: enables the demo login. For production use
+      # APP_ENV=production (fails fast without a strong APP_SECRET_KEY).
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_URL: postgres://repoatlas:repoatlas@postgres:5432/repoatlas?sslmode=disable
+      APP_SECRET_KEY: ${APP_SECRET_KEY:-repoatlas-dev-secret-change-me}
+      WEB_URL: http://localhost:5173
+      API_URL: http://localhost:5173
+      DEMO_REPOS_DIR: /app/testdata/repos
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      # AI: agy runs on the host through `make ai-bridge`; LM Studio on the host.
+      AI_PROVIDER: ${AI_PROVIDER:-auto}
+      AGY_BRIDGE_URL: ${AGY_BRIDGE_URL:-http://host.docker.internal:8765}
+      LMSTUDIO_URL: ${LMSTUDIO_URL:-http://host.docker.internal:1234}
+      LMSTUDIO_MODEL: ${LMSTUDIO_MODEL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["8080:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  worker:
+    build: { context: ., dockerfile: Dockerfile, target: runtime }
+    command: ["worker"]
+    env_file: [{ path: .env, required: false }]
+    environment: *appenv
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    tmpfs: ["/tmp:size=4g"]
+    depends_on:
+      api: { condition: service_healthy }
+
+  web:
+    build: { context: ./web, dockerfile: Dockerfile }
+    environment:
+      API_PROXY_TARGET: http://api:8080
+    ports: ["5173:5173"]
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  pgdata:

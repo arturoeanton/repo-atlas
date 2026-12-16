@@ -1,0 +1,14 @@
+[
+  "repo:api-gateway -\u003e repo:invoices-core sync gRPC \"gRPC\" alta [InvoiceService/CreateInvoice InvoiceService/VoidInvoice] []",
+  "repo:api-gateway -\u003e repo:billing-service sync gRPC \"gRPC\" alta [PaymentService/RegisterPayment] []",
+  "repo:api-gateway -\u003e repo:ml-scoring sync HTTP \"HTTP\" alta [GET /portfolio/{customer_id}] []",
+  "repo:billing-service -\u003e infra:postgres sync SQL \"SQL · Payments, invoices\" alta [lee Payments escribe Payments escribe invoices] []",
+  "infra:kafka -\u003e repo:billing-service async Kafka \"factura.emitida\" alta [] [factura.emitida]",
+  "repo:invoices-core -\u003e infra:postgres sync SQL \"SQL · invoices\" alta [lee invoices escribe invoices] []",
+  "repo:invoices-core -\u003e infra:kafka async Kafka \"publica\" alta [] [factura.emitida factura.anulada]",
+  "repo:ml-scoring -\u003e infra:postgres sync SQL \"SQL · invoices, scores\" alta [lee invoices escribe scores lee scores] []",
+  "repo:web-portal -\u003e repo:api-gateway sync HTTP \"HTTP\" alta [POST /v1/invoices POST /v1/invoices/{id}/void POST /v1/payments GET /v1/portfolio] []",
+  "repo:api-gateway -\u003e repo:shared-contracts dep código \"importa .proto\" alta [] []",
+  "repo:billing-service -\u003e repo:shared-contracts dep código \"importa .proto\" alta [] []",
+  "repo:invoices-core -\u003e repo:shared-contracts dep código \"importa .proto\" alta [] []"
+]
