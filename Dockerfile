@@ -8,6 +8,16 @@ COPY internal ./internal
 RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api \
  && CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/worker ./cmd/worker
 
+# The C# analyzer (Roslyn): parses and binds source, never builds or runs it.
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS csindex
+WORKDIR /src
+COPY tools/csindex ./
+RUN DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet publish -c Release -o /out/csindex --nologo
+
+# .NET runtime + ASP.NET Core shared framework: what csindex runs on and the
+# reference assemblies it binds the analyzed code against.
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS dotnet
+
 FROM debian:bookworm-slim AS runtime
 # git: shallow clones and git log. Nothing from analyzed repos is executed.
 # chromium + fonts: the PDF report (headless, offline; see docs/DECISIONS.md).
@@ -21,6 +31,10 @@ ENV CHROME_PATH=/usr/bin/chromium CHROME_NO_SANDBOX=true
 WORKDIR /app
 COPY --from=build /out/api /usr/local/bin/api
 COPY --from=build /out/worker /usr/local/bin/worker
+COPY --from=dotnet /usr/share/dotnet /usr/share/dotnet
+COPY --from=csindex /out/csindex /usr/local/lib/repoatlas/csindex
+ENV DOTNET_ROOT=/usr/share/dotnet CSINDEX_BIN=/usr/local/lib/repoatlas/csindex/repoatlas-csindex \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 COPY testdata/repos ./testdata/repos
 USER repoatlas
 # Safe defaults for the image: no dev/demo login and APP_SECRET_KEY required

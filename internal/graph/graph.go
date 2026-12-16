@@ -57,6 +57,9 @@ type Topology struct {
 	Links     map[string][]string `json:"links"`     // outbound ID -> entry IDs
 	Consumers map[string][]string `json:"consumers"` // broker|topic -> consumer entry IDs
 	Unmatched []model.Outbound    `json:"unmatched"` // outbounds with no target in the workspace
+	// Clients are the package clients the repos call (C#, Roslyn): an edge
+	// exists only for the ones a person confirmed.
+	Clients []Client `json:"clients"`
 }
 
 // RepoNodeID returns the node id of a repo.
@@ -83,7 +86,7 @@ func InfraLabel(k string) string {
 
 func routeMatch(entry, out string) bool {
 	a := strings.Split(strings.Trim(entry, "/"), "/")
-	b := strings.Split(strings.Trim(out, "/"), "/")
+	b := strings.Split(strings.Trim(callRoute(out), "/"), "/")
 	if len(a) != len(b) {
 		return false
 	}
@@ -93,6 +96,35 @@ func routeMatch(entry, out string) bool {
 		}
 	}
 	return true
+}
+
+// callRoute drops what a call glues after its last path segment: in
+// «API + '/analyze' + (refresh ? '?refresh=true' : ”)» or «url + qs(params)»
+// the tail is a query string, not part of the route ("/analyze{}" → "/analyze").
+func callRoute(out string) string {
+	i := strings.LastIndexByte(out, '/')
+	if i < 0 {
+		return out
+	}
+	last := out[i+1:]
+	for strings.HasSuffix(last, "{}") && len(last) > 2 {
+		last = strings.TrimSuffix(last, "{}")
+	}
+	return out[:i+1] + last
+}
+
+// literalShared tells whether a route and a call share a literal segment
+// (other than "api"): «/{}» matches any one-segment call, which is not
+// evidence that the call goes there.
+func literalShared(entry, out string) bool {
+	a := strings.Split(strings.Trim(entry, "/"), "/")
+	b := strings.Split(strings.Trim(callRoute(out), "/"), "/")
+	for i := range a {
+		if i < len(b) && a[i] == b[i] && a[i] != "{}" && a[i] != "" && a[i] != "api" {
+			return true
+		}
+	}
+	return false
 }
 
 func methodMatch(entry, out string) bool {
@@ -235,13 +267,25 @@ func Build(repos []model.RepoResult) Topology {
 						}
 					}
 				} else if o.Route != "" && o.Route != "/" {
+					// A call to one of the repo's own routes (its UI calling its
+					// API) stays inside the repo: never an edge to another one.
+					own := false
+					for _, e := range httpByRepo[r.Repo.Name] {
+						if routeMatch(model.RouteKey(e.Route), model.RouteKey(o.Route)) && methodMatch(e.Method, o.Method) {
+							own = true
+							break
+						}
+					}
+					if own {
+						continue
+					}
 					cands := map[string][]model.Entry{}
 					for name, es := range httpByRepo {
 						if name == r.Repo.Name {
 							continue
 						}
 						for _, e := range es {
-							if routeMatch(model.RouteKey(e.Route), model.RouteKey(o.Route)) && methodMatch(e.Method, o.Method) {
+							if routeMatch(model.RouteKey(e.Route), model.RouteKey(o.Route)) && methodMatch(e.Method, o.Method) && literalShared(model.RouteKey(e.Route), model.RouteKey(o.Route)) {
 								cands[name] = append(cands[name], e)
 							}
 						}
@@ -335,6 +379,8 @@ func Build(repos []model.RepoResult) Topology {
 			}
 		}
 	}
+
+	t.Clients = clientEdges(repos, byName, addEdge)
 
 	for _, k := range order {
 		t.Edges = append(t.Edges, *edges[k])
@@ -441,6 +487,9 @@ func Build(repos []model.RepoResult) Topology {
 	if t.Unmatched == nil {
 		t.Unmatched = []model.Outbound{}
 	}
+	if t.Clients == nil {
+		t.Clients = []Client{}
+	}
 	return t.Normalized()
 }
 
@@ -503,6 +552,8 @@ func confRank(c string) int {
 		return 2
 	case model.ConfLow:
 		return 1
+	case model.ConfDeclared:
+		return 4 // a person confirmed it: never replaced by an inference
 	}
 	return 0
 }

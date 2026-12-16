@@ -39,3 +39,6 @@ go.work.sum
 # Binarios compilados en la raíz
 /api
 /worker
+/bin/
+tools/csindex/bin/
+tools/csindex/obj/

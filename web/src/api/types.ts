@@ -22,6 +22,8 @@ export interface Analysis { id: number; workspace: string; status: 'queued' | 'r
 
 export interface WorkspaceInfo {
   slug: string; name: string; demo: boolean; analysis?: Analysis
+  /** the user owns it: can declare connections */
+  can_edit?: boolean
   repos?: { id: number; name: string; full_name: string; commit_sha: string; kind: string; monorepo: boolean; owners: string[] }[]
   languages?: string[]; analyzed_at?: string; result_id?: number
   flows?: { id: string; critical: boolean }[]; machines?: { id: string; name: string }[]
@@ -36,9 +38,15 @@ export interface GraphNode {
 }
 export interface GraphEdge {
   id: string; from: string; to: string; kind: 'sync' | 'async' | 'dep'; protocol: string; label: string
-  topics?: string[]; routes?: string[]; confidence: 'alta' | 'media' | 'baja'; evidence: Evidence[]
+  topics?: string[]; routes?: string[]; confidence: 'alta' | 'media' | 'baja' | 'declarada'; evidence: Evidence[]
 }
-export interface Topology { nodes: GraphNode[]; edges: GraphEdge[] }
+/** A client from a package (C#, Roslyn) that receives a repo's data calls: an edge only once a person declares its target. */
+export interface TopologyClient {
+  repo: string; type: string; namespace?: string; package?: string; methods: string[]; calls: number; evidence: Evidence[]
+  target?: string; target_by?: string
+  suggest?: { repo: string; key: string; evidence: Evidence }
+}
+export interface Topology { nodes: GraphNode[]; edges: GraphEdge[]; clients?: TopologyClient[] }
 
 /** Lifeline: repo / infra (topology ids), component (cmp:<repo>:<name>), ext (API externa) or actor (who triggers the entry). */
 export interface Participant { id: string; label: string; kind: string; lang?: string; subtitle?: string; repo?: string; layer?: string; ai?: boolean; evidence?: Evidence; note?: string }

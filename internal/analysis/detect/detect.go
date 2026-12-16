@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/arturoeanton/repo-atlas/internal/analysis/csindex"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/gotypes"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/model"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/symbols"
@@ -26,6 +27,9 @@ type Input struct {
 	Inv     model.Inventory
 	Protos  ProtoIndex
 	Sources map[string][]byte
+	// CS is the Roslyn index of the repo's C# code (nil without the tool):
+	// with it, C# data access is decided by the receiver's real type.
+	CS *csindex.Index
 }
 
 // Result is the output of detection.
@@ -34,6 +38,7 @@ type Result struct {
 	Outbounds   []model.Outbound
 	StatusCodes map[string][]int
 	DBVia       []model.Outbound
+	Clients     []model.ExternalClient
 }
 
 type detector struct {
@@ -45,6 +50,7 @@ type detector struct {
 	seenEntry map[string]bool
 	seenOut   map[string]bool
 	clients   map[string]model.Evidence // gRPC service -> client creation
+	cs        csClients                 // C# package clients (Roslyn)
 	frontend  bool
 	px        *prefixIndex
 	db        *dbIndex
@@ -115,6 +121,7 @@ func Run(in Input) Result {
 		}
 		return a.ID < b.ID
 	})
+	d.out.Clients = d.cs.result(d.in.Config.Dependencies)
 	return d.out
 }
 
@@ -975,6 +982,28 @@ func (d *detector) outbounds() {
 		}
 		byName := (dbWriteNames[c.Name] || dbReadNames[c.Name]) && (dbRecvRe.MatchString(recv) || gormTableRe.MatchString(c.Callee)) ||
 			(strings.HasPrefix(c.Callee, "_db.") || strings.HasPrefix(c.Callee, "db.")) && (dbWriteNames[c.Name] || dbReadNames[c.Name])
+		// C# with the Roslyn index: the receiver's real type decides, not
+		// its name. «_repo.QueryAsync(…)» on a client from a package is a
+		// call to that client; on an NpgsqlConnection (Dapper) or a
+		// DbContext it is the database.
+		if strings.HasSuffix(c.Path, ".cs") && d.in.CS != nil && (dbWriteNames[c.Name] || dbReadNames[c.Name]) {
+			if ci, ok := d.in.CS.Lookup(c.Path, c.Line, c.Name); ok {
+				switch v, typ := csClassify(ci); v {
+				case csDriver:
+					byName = true
+				case csOwnCode:
+					if tables, access, sql := d.dbTables(c, recv); byName && (sql != "" || len(tables) > 0) {
+						d.out.DBVia = append(d.out.DBVia, model.Outbound{Kind: model.OutDB, Method: c.Name, Tables: tables, Access: access, SQL: sql, FromFunc: c.Func, Via: typ + "." + c.Name, Evidence: ev})
+					}
+					continue
+				case csExternal:
+					d.cs.add(typ, ci, ev)
+					continue
+				case csRuntime:
+					continue
+				}
+			}
+		}
 		// «_db.QueryAsync(sql)» on a method this repo implements itself is a
 		// call into its own code (a data-gateway client, say), not a driver.
 		if via := wrapper(c); byName && via != "" {

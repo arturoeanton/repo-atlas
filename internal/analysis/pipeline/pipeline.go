@@ -5,6 +5,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"os"
 	"runtime"
 	"sort"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/arturoeanton/repo-atlas/internal/analysis/codemetrics"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/config"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/csindex"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/datamodel"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/detect"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/findings"
@@ -35,7 +37,7 @@ import (
 // Version identifies the analyzer's rules. Bump it whenever detection changes
 // what a repo yields: AI answers cached for the same commits are keyed by it,
 // so they don't describe a previous (worse) analysis.
-const Version = "2026.12.16-17"
+const Version = "2026.12.16-18"
 
 // Stage keys, in order, with their Spanish labels for the UI.
 var Stages = []struct{ Key, Label string }{
@@ -242,9 +244,10 @@ func Finish(ctx context.Context, p *partial, protos detect.ProtoIndex, opts Opti
 		p.notes = map[string][]string{}
 	}
 	var notes []string
+	cs := csharpIndex(ctx, name, p, &notes)
 	guard(&notes, name+": detección", func() {
-		d := detect.Run(detect.Input{Repo: name, Facts: r.Facts, Config: r.Config, Inv: r.Inventory, Protos: protos, Sources: p.sources})
-		r.Entries, r.Outbounds, r.StatusCodes, r.DBVia = d.Entries, d.Outbounds, d.StatusCodes, d.DBVia
+		d := detect.Run(detect.Input{Repo: name, Facts: r.Facts, Config: r.Config, Inv: r.Inventory, Protos: protos, Sources: p.sources, CS: cs})
+		r.Entries, r.Outbounds, r.StatusCodes, r.DBVia, r.Clients = d.Entries, d.Outbounds, d.StatusCodes, d.DBVia, d.Clients
 		r.Entries = detect.BindInlineHandlers(&r.Facts, r.Entries)
 	})
 	guard(&notes, name+": tipo de repo", func() { r.Type = repotype.Classify(r.Inventory, p.sources, r.Entries) })
@@ -277,6 +280,33 @@ func Finish(ctx context.Context, p *partial, protos detect.ProtoIndex, opts Opti
 	p.notes["metrics"] = append(p.notes["metrics"], notes...)
 	ensureSlices(&r)
 	return r
+}
+
+// csharpIndex runs the Roslyn indexer on a repo with C# code. Without the
+// tool (or when it fails) detection uses the syntactic rules, and the note
+// says so: the C# results are then less precise.
+func csharpIndex(ctx context.Context, name string, p *partial, notes *[]string) *csindex.Index {
+	hasCS := false
+	for path := range p.sources {
+		if strings.HasSuffix(path, ".cs") {
+			hasCS = true
+			break
+		}
+	}
+	if !hasCS || os.Getenv("CSINDEX_DISABLED") == "1" {
+		return nil
+	}
+	bin := csindex.Find()
+	if bin == "" {
+		*notes = append(*notes, name+": sin el analizador de C# (Roslyn): el acceso a datos de C# se infiere por nombres y puede fallar")
+		return nil
+	}
+	ix, err := csindex.Run(ctx, bin, p.dir)
+	if err != nil {
+		*notes = append(*notes, name+": analizador de C# (Roslyn): "+err.Error()+"; se usa el análisis sintáctico")
+		return nil
+	}
+	return ix
 }
 
 // maxTestRefScan bounds testRefs (handlers × bytes of tests): a repo with
@@ -381,7 +411,10 @@ func Run(ctx context.Context, inputs []RepoInput, opts Options, progress Progres
 	progress("monorepo", 100, "")
 	progress("states", 100, "")
 	var notes []string
-	guard(&notes, "grafo", func() { ws.Topology = graph.Build(ws.Repos) })
+	guard(&notes, "grafo", func() {
+		graph.SuggestTargets(ws.Repos)
+		ws.Topology = graph.Build(ws.Repos)
+	})
 	ws.degrade("graph", notes...)
 	progress("graph", 100, "")
 	notes = nil

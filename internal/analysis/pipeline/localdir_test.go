@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,8 +95,26 @@ func TestLocalWorkspace(t *testing.T) {
 			fmt.Printf("  O %-5s %-14s db=%-10s host=%-14s route=%-18s tables=%v @ %s:%d\n", o.Kind, o.Method, o.DB, o.Host, o.Route, o.Tables, o.Evidence.Path, o.Evidence.Line)
 		}
 	}
+	for _, r := range ws.Repos {
+		for _, c := range r.Clients {
+			fmt.Printf("CLIENT %s %s ns=%s pkg=%s calls=%d methods=%v target=%s\n", r.Repo.Name, c.Type, c.Namespace, c.Package, c.Calls, c.Methods, c.Target)
+		}
+	}
+	for _, r := range ws.Repos {
+		for k, v := range r.Config.Env {
+			if strings.Contains(strings.ToLower(k), "gateway") || strings.Contains(strings.ToLower(k), "uri") {
+				fmt.Printf("ENV %s %s=%s (%s)\n", r.Repo.Name, k, v, r.Config.EnvSource[k])
+			}
+		}
+	}
+	for stage, n := range ws.Degraded {
+		fmt.Printf("DEGRADED %s %v\n", stage, n)
+	}
 	for _, e := range ws.Topology.Edges {
-		fmt.Printf("EDGE %s -> %s [%s/%s] %s\n", e.From, e.To, e.Kind, e.Protocol, e.Label)
+		fmt.Printf("EDGE %s -> %s [%s/%s] %s %v\n", e.From, e.To, e.Kind, e.Protocol, e.Label, e.Evidence)
+	}
+	if os.Getenv("RA_NOFLOWS") != "" {
+		return
 	}
 	for _, f := range ws.Flows {
 		fmt.Printf("FLOW %s %s (%s)\n", f.Method, f.Route, f.Repo)
