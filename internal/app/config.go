@@ -137,6 +137,12 @@ func Load() Config {
 			LMStudioModel:  os.Getenv("LMSTUDIO_MODEL"),
 			AnthropicKey:   os.Getenv("ANTHROPIC_API_KEY"),
 			AnthropicModel: env("ANTHROPIC_MODEL", "claude-sonnet-5-5"),
+			OllamaURL:      os.Getenv("OLLAMA_URL"),
+			OllamaModel:    os.Getenv("OLLAMA_MODEL"),
+			OllamaKey:      os.Getenv("OLLAMA_API_KEY"),
+			CodexBin:       env("CODEX_BIN", "codex"),
+			CodexModel:     os.Getenv("CODEX_MODEL"),
+			CodexTimeout:   envDur("CODEX_TIMEOUT", 3*time.Minute),
 		},
 	}
 	for _, l := range strings.Split(os.Getenv("ADMIN_LOGINS"), ",") {

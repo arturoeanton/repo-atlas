@@ -11,10 +11,14 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/arturoeanton/repo-atlas/internal/ai"
+	"github.com/arturoeanton/repo-atlas/internal/store"
 )
 
-// anthropicKeySubject binds the sealed key to its purpose (AES-GCM AAD).
-const anthropicKeySubject = "ai:anthropic"
+// The subjects bind each sealed key to its purpose (AES-GCM AAD).
+const (
+	anthropicKeySubject = "ai:anthropic"
+	ollamaKeySubject    = "ai:ollama"
+)
 
 // aiSettingsPoll is how soon every process (API, worker) applies a change
 // saved by another one; the process that saves applies it at once.
@@ -22,26 +26,31 @@ const aiSettingsPoll = 15 * time.Second
 
 // currentAI returns the configuration in force: the environment, with the
 // UI settings on top when saved. version changes whenever it does.
-func (s *Server) currentAI(ctx context.Context) (cfg ai.Config, version string, saved *ai.Settings, keyFromUI bool, err error) {
+func (s *Server) currentAI(ctx context.Context) (cfg ai.Config, version string, saved *ai.Settings, fromUI ai.Keys, err error) {
 	cfg = s.Cfg.AI
 	row, ok, err := s.Store.GetAISettings(ctx)
 	if err != nil || !ok {
-		return cfg, "env", nil, false, err
+		return cfg, "env", nil, ai.Keys{}, err
 	}
 	var st ai.Settings
 	if err := json.Unmarshal(row.Data, &st); err != nil || st.Validate() != nil {
 		slog.Warn("configuración de IA guardada inválida: se usa la del entorno")
-		return cfg, "env", nil, false, nil
+		return cfg, "env", nil, ai.Keys{}, nil
 	}
-	key := ""
-	if len(row.AnthropicKey) > 0 {
-		if k, err := s.Sealer.Open(anthropicKeySubject, row.AnthropicKey); err == nil {
-			key = k
-		} else {
-			slog.Warn("no se pudo descifrar la clave de Anthropic guardada", "err", err)
-		}
+	keys := ai.Keys{Anthropic: s.openKey(anthropicKeySubject, row.AnthropicKey), Ollama: s.openKey(ollamaKeySubject, row.OllamaKey)}
+	return st.Apply(cfg, keys), row.UpdatedAt.UTC().Format(time.RFC3339Nano), &st, keys, nil
+}
+
+func (s *Server) openKey(subject string, sealed []byte) string {
+	if len(sealed) == 0 {
+		return ""
 	}
-	return st.Apply(cfg, key), row.UpdatedAt.UTC().Format(time.RFC3339Nano), &st, key != "", nil
+	k, err := s.Sealer.Open(subject, sealed)
+	if err != nil {
+		slog.Warn("no se pudo descifrar una clave de IA guardada", "clave", subject, "err", err)
+		return ""
+	}
+	return k
 }
 
 // aiSource feeds the selector (ai.Selector.SetSource).
@@ -68,8 +77,9 @@ type aiSettingsResponse struct {
 	UpdatedBy string      `json:"updated_by,omitempty"`
 	UpdatedAt *time.Time  `json:"updated_at,omitempty"`
 	Settings  ai.Settings `json:"settings"`
-	// The key itself is never returned.
+	// The keys themselves are never returned.
 	AnthropicKey aiKeyInfo `json:"anthropic_key"`
+	OllamaKey    aiKeyInfo `json:"ollama_key"`
 	// What the server can run: agy goes through the host bridge in Docker.
 	AgyBridge bool      `json:"agy_bridge"`
 	Providers []string  `json:"providers"`
@@ -79,7 +89,7 @@ type aiSettingsResponse struct {
 
 func (s *Server) aiSettingsPayload(c fiber.Ctx) (aiSettingsResponse, error) {
 	ctx := c.Context()
-	cfg, _, saved, keyUI, err := s.currentAI(ctx)
+	cfg, _, saved, keysUI, err := s.currentAI(ctx)
 	if err != nil {
 		return aiSettingsResponse{}, err
 	}
@@ -95,13 +105,19 @@ func (s *Server) aiSettingsPayload(c fiber.Ctx) (aiSettingsResponse, error) {
 	if r.Settings.Order == nil {
 		r.Settings.Order = []string{}
 	}
-	switch {
-	case keyUI:
-		r.AnthropicKey = aiKeyInfo{Set: true, Source: "ui"}
-	case s.Cfg.AI.AnthropicKey != "":
-		r.AnthropicKey = aiKeyInfo{Set: true, Source: "env"}
-	}
+	r.AnthropicKey = keyInfo(keysUI.Anthropic, s.Cfg.AI.AnthropicKey)
+	r.OllamaKey = keyInfo(keysUI.Ollama, s.Cfg.AI.OllamaKey)
 	return r, nil
+}
+
+func keyInfo(ui, env string) aiKeyInfo {
+	switch {
+	case ui != "":
+		return aiKeyInfo{Set: true, Source: "ui"}
+	case env != "":
+		return aiKeyInfo{Set: true, Source: "env"}
+	}
+	return aiKeyInfo{}
 }
 
 func (s *Server) getAISettings(c fiber.Ctx) error {
@@ -114,22 +130,42 @@ func (s *Server) getAISettings(c fiber.Ctx) error {
 
 type aiSettingsRequest struct {
 	Settings ai.Settings `json:"settings"`
-	// AnthropicKey replaces the stored key when not empty.
+	// A non-empty key replaces the stored one; clear_* removes it.
 	AnthropicKey      string `json:"anthropic_key"`
 	ClearAnthropicKey bool   `json:"clear_anthropic_key"`
+	OllamaKey         string `json:"ollama_key"`
+	ClearOllamaKey    bool   `json:"clear_ollama_key"`
 }
 
 // checkKey accepts something shaped like an API key (never echoed back).
-func checkKey(k string) error {
+func checkKey(who, k string) error {
 	if len(k) < 20 || len(k) > 300 {
-		return fail(fiber.StatusBadRequest, "la clave de Anthropic no tiene un largo válido")
+		return fail(fiber.StatusBadRequest, "la clave de "+who+" no tiene un largo válido")
 	}
 	for _, r := range k {
 		if unicode.IsSpace(r) || !unicode.IsPrint(r) {
-			return fail(fiber.StatusBadRequest, "la clave de Anthropic tiene caracteres inválidos")
+			return fail(fiber.StatusBadRequest, "la clave de "+who+" tiene caracteres inválidos")
 		}
 	}
 	return nil
+}
+
+// keyChange validates and seals one key of the request.
+func (s *Server) keyChange(who, subject, key string, clear bool) (store.KeyChange, error) {
+	switch {
+	case key != "":
+		if err := checkKey(who, key); err != nil {
+			return store.KeyChange{}, err
+		}
+		sealed, err := s.Sealer.Seal(subject, key)
+		if err != nil {
+			return store.KeyChange{}, err
+		}
+		return store.KeyChange{Mode: "set", Sealed: sealed}, nil
+	case clear:
+		return store.KeyChange{Mode: "clear"}, nil
+	}
+	return store.KeyChange{Mode: "keep"}, nil
 }
 
 func (s *Server) putAISettings(c fiber.Ctx) error {
@@ -138,33 +174,28 @@ func (s *Server) putAISettings(c fiber.Ctx) error {
 		return fail(fiber.StatusBadRequest, "cuerpo inválido")
 	}
 	req.AnthropicKey = strings.TrimSpace(req.AnthropicKey)
+	req.OllamaKey = strings.TrimSpace(req.OllamaKey)
 	if err := req.Settings.Validate(); err != nil {
 		return fail(fiber.StatusBadRequest, err.Error())
 	}
 	if req.Settings.Order == nil {
 		req.Settings.Order = []string{}
 	}
-	mode, sealed := "keep", []byte(nil)
-	switch {
-	case req.AnthropicKey != "":
-		if err := checkKey(req.AnthropicKey); err != nil {
-			return err
-		}
-		var err error
-		if sealed, err = s.Sealer.Seal(anthropicKeySubject, req.AnthropicKey); err != nil {
-			return err
-		}
-		mode = "set"
-	case req.ClearAnthropicKey:
-		mode = "clear"
+	ak, err := s.keyChange("Anthropic", anthropicKeySubject, req.AnthropicKey, req.ClearAnthropicKey)
+	if err != nil {
+		return err
+	}
+	ok, err := s.keyChange("Ollama", ollamaKeySubject, req.OllamaKey, req.ClearOllamaKey)
+	if err != nil {
+		return err
 	}
 	data, _ := json.Marshal(req.Settings)
 	u := user(c)
-	if err := s.Store.SaveAISettings(c.Context(), data, mode, sealed, u.ID); err != nil {
+	if err := s.Store.SaveAISettings(c.Context(), data, ak, ok, u.ID); err != nil {
 		return err
 	}
-	// Never the key: only what changed and who changed it.
-	slog.Info("configuración de IA actualizada", "por", u.Login, "orden", strings.Join(req.Settings.Order, ","), "clave_anthropic", mode)
+	// Never the keys: only what changed and who changed it.
+	slog.Info("configuración de IA actualizada", "por", u.Login, "orden", strings.Join(req.Settings.Order, ","), "clave_anthropic", ak.Mode, "clave_ollama", ok.Mode)
 	if err := s.AI.Reload(c.Context()); err != nil {
 		return err
 	}
@@ -197,10 +228,12 @@ func (s *Server) draftProvider(c fiber.Ctx) (ai.Provider, error) {
 	if err := req.Settings.Validate(); err != nil {
 		return nil, fail(fiber.StatusBadRequest, err.Error())
 	}
-	key := strings.TrimSpace(req.AnthropicKey)
-	if key != "" {
-		if err := checkKey(key); err != nil {
-			return nil, err
+	keys := ai.Keys{Anthropic: strings.TrimSpace(req.AnthropicKey), Ollama: strings.TrimSpace(req.OllamaKey)}
+	for _, k := range [][2]string{{"Anthropic", keys.Anthropic}, {"Ollama", keys.Ollama}} {
+		if k[1] != "" {
+			if err := checkKey(k[0], k[1]); err != nil {
+				return nil, err
+			}
 		}
 	}
 	base, _, _, _, err := s.currentAI(c.Context())
@@ -210,7 +243,10 @@ func (s *Server) draftProvider(c fiber.Ctx) (ai.Provider, error) {
 	if req.ClearAnthropicKey {
 		base.AnthropicKey = ""
 	}
-	p, err := ai.ProviderFor(req.Provider, req.Settings.Apply(base, key))
+	if req.ClearOllamaKey {
+		base.OllamaKey = ""
+	}
+	p, err := ai.ProviderFor(req.Provider, req.Settings.Apply(base, keys))
 	if err != nil {
 		return nil, fail(fiber.StatusBadRequest, err.Error())
 	}

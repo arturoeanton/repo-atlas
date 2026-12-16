@@ -161,13 +161,15 @@ make eval-ai     # 19 preguntas sobre el demo; aprueba con ≥ 2/3 criterios
 
 - **agy**: inicia sesión una vez en el host con `agy`.
 - **LM Studio**: carga un modelo y activa el servidor en `:1234`.
+- **Ollama**: Ollama Cloud con una clave de [ollama.com/settings/keys](https://ollama.com/settings/keys) (`OLLAMA_API_KEY` o desde la interfaz), o tu servidor Ollama (`OLLAMA_URL`).
+- **ChatGPT**: usa tu suscripción (Plus, Pro, Business…) sin clave de API, a través de Codex CLI: `npm i -g @openai/codex && codex login` → «Sign in with ChatGPT». Corre como agy: directorio vacío, sandbox de solo lectura, sin tu `config.toml` ni secretos en el entorno.
 - **Anthropic**: define `ANTHROPIC_API_KEY`, o carga la clave desde la interfaz.
 
 **Configurar desde la interfaz:** menú de la cuenta → «Configuración de IA», o el nombre del proveedor al pie del chat.
-- Qué se puede cambiar: qué proveedores están habilitados y en qué orden; el modelo de cada uno (la lista sale del proveedor: `agy models`, los modelos de LM Studio, los de tu clave de Anthropic); el razonamiento y el tiempo máximo de agy; la dirección de LM Studio; la clave de Anthropic.
+- Eliges un proveedor y solo ves lo que ese proveedor necesita: modelo (la lista sale del proveedor), clave o dirección. Opcionalmente, «si no responde, usar otro proveedor disponible».
 - «Probar conexión» hace una consulta mínima real con los valores del formulario, sin guardarlos.
 - Al guardar, el cambio se aplica al instante en ese proceso y en menos de 15 s en los demás (worker y otras réplicas de la API). La configuración guardada tiene prioridad sobre las variables de entorno; «Restablecer» vuelve a ellas.
-- La clave de Anthropic se guarda cifrada (AES-GCM con `APP_SECRET_KEY`) y nunca se devuelve.
+- Las claves de Anthropic y de Ollama Cloud se guardan cifradas (AES-GCM con `APP_SECRET_KEY`) y nunca se devuelven.
 - El binario de agy y su puente siguen siendo solo variables de entorno: qué ejecuta el servidor no se elige desde un navegador.
 - Quién puede cambiarla: en desarrollo, cualquiera; en producción, solo los logins de `ADMIN_LOGINS` (separados por comas). Los demás la ven en modo de solo lectura.
 

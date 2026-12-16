@@ -34,20 +34,20 @@ func TestSettingsValidate(t *testing.T) {
 
 func TestSettingsApplyAndFrom(t *testing.T) {
 	base := Config{Provider: "auto", AgyBin: "agy", LMStudioURL: "http://localhost:1234", AnthropicKey: "env-key", AnthropicModel: "claude-sonnet-5-5", AgyTimeout: 3 * time.Minute}
-	if got := SettingsFrom(base).Order; strings.Join(got, ",") != "agy,lmstudio,anthropic" {
+	if got := SettingsFrom(base).Order; strings.Join(got, ",") != "agy,lmstudio,ollama,codex,anthropic" {
 		t.Fatalf("orden por defecto %v", got)
 	}
 	if got := SettingsFrom(Config{Provider: "none"}).Order; len(got) != 0 {
 		t.Fatalf("none: %v", got)
 	}
-	c := Settings{Order: []string{"anthropic"}, AnthropicModel: "claude-opus-5-5", AgyTimeoutSec: 60}.Apply(base, "")
+	c := Settings{Order: []string{"anthropic"}, AnthropicModel: "claude-opus-5-5", AgyTimeoutSec: 60}.Apply(base, Keys{})
 	if c.AnthropicKey != "env-key" || c.AnthropicModel != "claude-opus-5-5" || c.AgyTimeout != time.Minute || c.AgyBin != "agy" {
 		t.Fatalf("apply: %+v", c)
 	}
-	if c := (Settings{Order: []string{"anthropic"}}).Apply(base, "ui-key"); c.AnthropicKey != "ui-key" {
+	if c := (Settings{Order: []string{"anthropic"}}).Apply(base, Keys{Anthropic: "ui-key"}); c.AnthropicKey != "ui-key" {
 		t.Fatal("la clave de la UI debe reemplazar a la del entorno")
 	}
-	if ps := buildProviders(Settings{Order: []string{}}.Apply(base, "")); len(ps) != 0 {
+	if ps := buildProviders(Settings{Order: []string{}}.Apply(base, Keys{})); len(ps) != 0 {
 		t.Fatalf("sin proveedores habilitados la IA queda apagada: %d", len(ps))
 	}
 }

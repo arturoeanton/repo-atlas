@@ -89,6 +89,21 @@ func TestAISettingsFromUI(t *testing.T) {
 		t.Fatalf("borrar clave: %d %s", code, b)
 	}
 
+	// The Ollama Cloud key follows the same path: sealed apart, never returned,
+	// and independent of the Anthropic one.
+	ollamaKey := "0123456789abcdef.OLLAMA-PRUEBA-0123456789"
+	code, b = c.do(http.MethodPut, "/api/ai/settings", `{"settings":{"order":["ollama"],"ollama_model":"gpt-oss:120b"},"ollama_key":"`+ollamaKey+`"}`)
+	if code != 200 || bytes.Contains(b, []byte("OLLAMA-PRUEBA")) || !strings.Contains(string(b), `"ollama_key":{"set":true,"source":"ui"}`) {
+		t.Fatalf("clave de Ollama: %d %s", code, b)
+	}
+	row, _, _ = c.srv.Store.GetAISettings(context.Background())
+	if len(row.OllamaKey) == 0 || bytes.Contains(row.OllamaKey, []byte("OLLAMA-PRUEBA")) || len(row.AnthropicKey) != 0 {
+		t.Fatal("la clave de Ollama no quedó cifrada aparte")
+	}
+	if cfg, _, _, keys, _ := c.srv.CurrentAIForTest(context.Background()); cfg.OllamaKey != ollamaKey || keys.Ollama == "" || cfg.OllamaModel != "gpt-oss:120b" {
+		t.Fatal("la clave de Ollama no se aplica")
+	}
+
 	// Without the admin role: read-only.
 	cfg := c.srv.Cfg
 	cfg.Env, cfg.DevLogin, cfg.AdminLogins = "production", true, []string{"otra-persona"}

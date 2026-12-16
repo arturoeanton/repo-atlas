@@ -12,6 +12,7 @@ import (
 type AISettingsRow struct {
 	Data         []byte
 	AnthropicKey []byte // sealed
+	OllamaKey    []byte // sealed
 	UpdatedBy    string // login, "" when unknown
 	UpdatedAt    time.Time
 }
@@ -20,8 +21,8 @@ type AISettingsRow struct {
 func (s *Store) GetAISettings(ctx context.Context) (AISettingsRow, bool, error) {
 	var r AISettingsRow
 	var by *string
-	err := s.Pool.QueryRow(ctx, `SELECT a.data, a.anthropic_key, u.login, a.updated_at
-		FROM ai_settings a LEFT JOIN users u ON u.id = a.updated_by WHERE a.id = 1`).Scan(&r.Data, &r.AnthropicKey, &by, &r.UpdatedAt)
+	err := s.Pool.QueryRow(ctx, `SELECT a.data, a.anthropic_key, a.ollama_key, u.login, a.updated_at
+		FROM ai_settings a LEFT JOIN users u ON u.id = a.updated_by WHERE a.id = 1`).Scan(&r.Data, &r.AnthropicKey, &r.OllamaKey, &by, &r.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, false, nil
 	}
@@ -44,14 +45,22 @@ func (s *Store) AISettingsVersion(ctx context.Context) (string, error) {
 	return t.UTC().Format(time.RFC3339Nano), nil
 }
 
-// SaveAISettings stores the settings. keyMode: "keep" leaves the stored key,
-// "set" replaces it with sealedKey, "clear" removes it.
-func (s *Store) SaveAISettings(ctx context.Context, data []byte, keyMode string, sealedKey []byte, userID int64) error {
-	_, err := s.Pool.Exec(ctx, `INSERT INTO ai_settings (id, data, anthropic_key, updated_by, updated_at)
-		VALUES (1, $1, CASE WHEN $2 = 'set' THEN $3::bytea END, $4, clock_timestamp())
+// KeyChange says what to do with one stored key: Mode "keep" leaves it,
+// "set" replaces it with Sealed, "clear" removes it.
+type KeyChange struct {
+	Mode   string
+	Sealed []byte
+}
+
+// SaveAISettings stores the settings and applies the key changes.
+func (s *Store) SaveAISettings(ctx context.Context, data []byte, anthropic, ollama KeyChange, userID int64) error {
+	_, err := s.Pool.Exec(ctx, `INSERT INTO ai_settings (id, data, anthropic_key, ollama_key, updated_by, updated_at)
+		VALUES (1, $1, CASE WHEN $2 = 'set' THEN $3::bytea END, CASE WHEN $5 = 'set' THEN $6::bytea END, $4, clock_timestamp())
 		ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data,
 			anthropic_key = CASE $2 WHEN 'set' THEN $3::bytea WHEN 'clear' THEN NULL ELSE ai_settings.anthropic_key END,
-			updated_by = EXCLUDED.updated_by, updated_at = clock_timestamp()`, data, keyMode, sealedKey, userID)
+			ollama_key = CASE $5 WHEN 'set' THEN $6::bytea WHEN 'clear' THEN NULL ELSE ai_settings.ollama_key END,
+			updated_by = EXCLUDED.updated_by, updated_at = clock_timestamp()`,
+		data, anthropic.Mode, anthropic.Sealed, userID, ollama.Mode, ollama.Sealed)
 	return err
 }
 

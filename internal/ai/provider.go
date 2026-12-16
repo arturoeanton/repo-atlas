@@ -58,7 +58,7 @@ type Provider interface {
 
 // Config selects and configures providers.
 type Config struct {
-	Provider       string // auto | agy | lmstudio | anthropic | none
+	Provider       string // auto | agy | lmstudio | ollama | codex | anthropic | none
 	AgyBin         string
 	AgyModel       string
 	AgyBridgeURL   string
@@ -68,13 +68,21 @@ type Config struct {
 	LMStudioModel  string
 	AnthropicKey   string
 	AnthropicModel string
+	// Ollama: local server, or Ollama Cloud (https://ollama.com) with a key.
+	OllamaURL   string
+	OllamaModel string
+	OllamaKey   string
+	// Codex CLI signed in with a ChatGPT subscription.
+	CodexBin     string
+	CodexModel   string
+	CodexTimeout time.Duration
 	// Order, when set, is the priority of the enabled providers (from the UI
 	// settings); otherwise Provider decides (auto = agy → LM Studio → Anthropic).
 	Order []string
 }
 
 // ErrDisabled means no provider is available.
-var ErrDisabled = errors.New("la IA está desactivada: no hay ningún proveedor disponible (agy, LM Studio o Anthropic)")
+var ErrDisabled = errors.New("la IA está desactivada: no hay ningún proveedor disponible (agy, LM Studio, Ollama, ChatGPT o Anthropic)")
 
 // Status is what the UI shows about the AI.
 type Status struct {
@@ -171,7 +179,7 @@ func (s *Selector) Status(ctx context.Context) Status {
 		for _, c := range st.Checked {
 			why = append(why, c.Name+": "+c.Error)
 		}
-		st.Message = "IA desactivada: no hay ningún proveedor disponible. Inicia sesión en agy, abre LM Studio con un modelo cargado o configura una clave de Anthropic."
+		st.Message = "IA desactivada: no hay ningún proveedor disponible. Elige uno en Configuración de IA."
 		if len(s.providers) == 0 {
 			st.Message = "IA desactivada: no hay ningún proveedor habilitado en la configuración."
 		}

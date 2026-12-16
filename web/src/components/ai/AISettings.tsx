@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { errorMessage, listAIModels, resetAISettings, saveAISettings, testAIProvider, useAISettings } from '../../api/client'
-import type { AIDraft, AIModel, AIProviderName, AISettings, AISettingsResponse, AITestResult } from '../../api/types'
+import type { AIDraft, AIKeyInfo, AIModel, AIProviderName, AISettings, AISettingsResponse, AITestResult } from '../../api/types'
 import { ago } from '../../lib'
 import { Icon } from '../Icon'
 import { useDialog } from '../useDialog'
@@ -23,23 +23,34 @@ export function AISettingsProvider({ children }: { children: ReactNode }) {
 
 export const useOpenAISettings = () => useContext(Ctx)
 
+/** Order of the picker: subscriptions first, then local, then API keys. */
+const PICK: AIProviderName[] = ['codex', 'agy', 'ollama', 'lmstudio', 'anthropic']
 const META: Record<AIProviderName, { title: string; desc: string }> = {
-  agy: { title: 'Antigravity (agy)', desc: 'Gemini y otros modelos con la sesión de Google del servidor. No necesita clave.' },
-  lmstudio: { title: 'LM Studio', desc: 'Modelos locales: el código no sale de tu red.' },
-  anthropic: { title: 'Anthropic', desc: 'Claude por API, con una clave de tu organización.' },
+  codex: { title: 'ChatGPT', desc: 'Tu suscripción de ChatGPT, vía Codex CLI' },
+  agy: { title: 'Antigravity', desc: 'Tu cuenta de Google (Gemini)' },
+  ollama: { title: 'Ollama', desc: 'Ollama Cloud o un servidor propio' },
+  lmstudio: { title: 'LM Studio', desc: 'Modelos locales, nada sale de tu red' },
+  anthropic: { title: 'Anthropic', desc: 'Claude con una clave de API' },
 }
 const TIMEOUTS = [60, 120, 180, 300, 600, 900]
 const EFFORT_LABEL: Record<string, string> = { low: 'Bajo', medium: 'Medio', high: 'Alto' }
+const OLLAMA_LOCAL = 'http://localhost:11434'
+const OLLAMA_CLOUD = 'https://ollama.com'
+/** Same rule as the server: no URL means Ollama Cloud only when there is a key. */
+const isCloud = (u: string, hasKey: boolean) => (u === '' ? hasKey : u.replace(/\/+$/, '') === OLLAMA_CLOUD)
 
 const sameSettings = (a: AISettings, b: AISettings) => JSON.stringify(a) === JSON.stringify(b)
+
+type KeyName = 'anthropic' | 'ollama'
+interface KeyDraft { value: string; clear: boolean }
+const NO_KEYS: Record<KeyName, KeyDraft> = { anthropic: { value: '', clear: false }, ollama: { value: '', clear: false } }
 
 function AISettingsModal({ onClose }: { onClose: () => void }) {
   const q = useAISettings()
   const qc = useQueryClient()
   const dialog = useDialog<HTMLDivElement>(onClose)
   const [draft, setDraft] = useState<AISettings | null>(null)
-  const [key, setKey] = useState('')
-  const [clearKey, setClearKey] = useState(false)
+  const [keys, setKeys] = useState(NO_KEYS)
   const [busy, setBusy] = useState<'' | 'save' | 'reset'>('')
   const [confirmReset, setConfirmReset] = useState(false)
   const [err, setErr] = useState('')
@@ -51,10 +62,15 @@ function AISettingsModal({ onClose }: { onClose: () => void }) {
   const apply = (r: AISettingsResponse, msg: string) => {
     qc.setQueryData(['ai-settings'], r)
     qc.setQueryData(['ai-status'], r.status)
-    setDraft(r.settings); setKey(''); setClearKey(false); setNotice(msg); setErr('')
+    setDraft(r.settings); setKeys(NO_KEYS); setNotice(msg); setErr('')
   }
-  const wire: AIDraft | null = draft && { settings: draft, anthropic_key: key.trim() || undefined, clear_anthropic_key: clearKey || undefined }
-  const dirty = !!(data && draft) && (!sameSettings(draft, data.settings) || key.trim() !== '' || clearKey)
+  const wire: AIDraft | null = draft && {
+    settings: draft,
+    anthropic_key: keys.anthropic.value.trim() || undefined, clear_anthropic_key: keys.anthropic.clear || undefined,
+    ollama_key: keys.ollama.value.trim() || undefined, clear_ollama_key: keys.ollama.clear || undefined,
+  }
+  const keysDirty = Object.values(keys).some((k) => k.value.trim() !== '' || k.clear)
+  const dirty = !!(data && draft) && (!sameSettings(draft, data.settings) || keysDirty)
 
   const save = async () => {
     if (!wire) return
@@ -67,18 +83,21 @@ function AISettingsModal({ onClose }: { onClose: () => void }) {
   }
 
   const set = (patch: Partial<AISettings>) => { setDraft((d) => (d ? { ...d, ...patch } : d)); setNotice('') }
-  const toggle = (p: AIProviderName) => draft && set({ order: draft.order.includes(p) ? draft.order.filter((x) => x !== p) : [...draft.order, p] })
-  const move = (p: AIProviderName, dir: -1 | 1) => {
-    if (!draft) return
-    const o = [...draft.order]
-    const i = o.indexOf(p), j = i + dir
-    if (i < 0 || j < 0 || j >= o.length) return
-    ;[o[i], o[j]] = [o[j]!, o[i]!]
-    set({ order: o })
-  }
+  const setKey = (k: KeyName, v: Partial<KeyDraft>) => { setKeys((ks) => ({ ...ks, [k]: { ...ks[k], ...v } })); setNotice('') }
 
-  const rows: AIProviderName[] = draft && data ? [...draft.order, ...data.providers.filter((p) => !draft.order.includes(p))] : []
+  const chosen = draft?.order[0] as AIProviderName | undefined
+  const fallback = !!draft && draft.order.length > 1
+  const pick = (p: AIProviderName | null) => {
+    if (!draft || !data) return
+    if (!p) return set({ order: [] })
+    set({ order: fallback ? [p, ...data.providers.filter((x) => x !== p)] : [p] })
+  }
+  const setFallback = (on: boolean) => {
+    if (!draft || !data || !chosen) return
+    set({ order: on ? [chosen, ...data.providers.filter((x) => x !== chosen)] : [chosen] })
+  }
   const st = data?.status
+  const ro = !data?.can_edit
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -86,7 +105,7 @@ function AISettingsModal({ onClose }: { onClose: () => void }) {
         <div className="modal-head">
           <div>
             <h2 id="ais-title" className="ais-title"><Icon name="sparkle" /> Inteligencia artificial</h2>
-            <p className="muted ais-sub">Qué proveedor responde, en qué orden y con qué modelo. Se aplica al instante para todo el equipo.</p>
+            <p className="muted ais-sub">Elige quién responde. Se aplica al instante para todo el equipo.</p>
           </div>
           <button type="button" className="icon-btn" aria-label="Cerrar" onClick={onClose}><Icon name="close" /></button>
         </div>
@@ -102,24 +121,38 @@ function AISettingsModal({ onClose }: { onClose: () => void }) {
                   ? <span>En uso: <b>{META[st.provider as AIProviderName]?.title ?? st.provider}</b> · <span className="mono">{st.model}</span></span>
                   : <span>{st?.message ?? 'IA desactivada'}</span>}
               </div>
-              {!data.can_edit && (
+              {ro && (
                 <p className="ais-readonly"><Icon name="lock" /> Solo un administrador puede cambiar esta configuración (variable <code>ADMIN_LOGINS</code> del servidor).</p>
               )}
 
-              <h3 className="ais-h">Proveedores por prioridad</h3>
-              <p className="muted ais-hint">Responde el primero habilitado que esté disponible; si falla, se usa el siguiente.</p>
-              <ol className="ais-list">
-                {rows.map((p) => {
-                  const rank = draft.order.indexOf(p)
+              <div className="ais-pick" role="radiogroup" aria-label="Proveedor">
+                {PICK.filter((p) => data.providers.includes(p)).map((p) => {
+                  const c = data.status.checked.find((x) => x.name === p)
                   return (
-                    <ProviderCard key={p} name={p} rank={rank} count={draft.order.length} draft={draft} data={data} set={set}
-                      onToggle={() => toggle(p)} onMove={(d) => move(p, d)} wire={wire!}
-                      keyInput={key} setKeyInput={(v) => { setKey(v); setClearKey(false); setNotice('') }}
-                      clearKey={clearKey} setClearKey={(v) => { setClearKey(v); if (v) setKey(''); setNotice('') }} />
+                    <button key={p} type="button" role="radio" aria-checked={chosen === p} disabled={ro} className="ais-tile" onClick={() => pick(p)}>
+                      <b>{META[p].title}</b>
+                      <span>{META[p].desc}</span>
+                      {c && <i className={c.ok ? 'ok' : 'no'} title={c.ok ? 'Disponible' : c.error} aria-label={c.ok ? 'Disponible' : 'No disponible'} />}
+                    </button>
                   )
                 })}
-              </ol>
-              {draft.order.length === 0 && <p className="ais-warn" role="status"><Icon name="alert" /> Sin proveedores habilitados la IA queda desactivada: el análisis sigue funcionando, sin textos ni respuestas de IA.</p>}
+                <button type="button" role="radio" aria-checked={!chosen} disabled={ro} className="ais-tile ais-off" onClick={() => pick(null)}>
+                  <b>Sin IA</b>
+                  <span>El análisis funciona igual</span>
+                </button>
+              </div>
+
+              {chosen && (
+                <section className="ais-panel" aria-label={`Configuración de ${META[chosen].title}`}>
+                  <ProviderFields name={chosen} draft={draft} data={data} wire={wire!} set={set} ro={ro} keys={keys} setKey={setKey} pristine={!dirty} />
+                  {!ro && (
+                    <label className="ais-check">
+                      <input type="checkbox" checked={fallback} onChange={(e) => setFallback(e.target.checked)} />
+                      Si no responde, usar otro proveedor disponible
+                    </label>
+                  )}
+                </section>
+              )}
             </>
           )}
         </div>
@@ -146,58 +179,48 @@ function AISettingsModal({ onClose }: { onClose: () => void }) {
   )
 }
 
-interface CardProps {
-  name: AIProviderName; rank: number; count: number
-  draft: AISettings; data: AISettingsResponse; wire: AIDraft
-  set: (p: Partial<AISettings>) => void
-  onToggle: () => void; onMove: (d: -1 | 1) => void
-  keyInput: string; setKeyInput: (v: string) => void
-  clearKey: boolean; setClearKey: (v: boolean) => void
+interface FieldsProps {
+  name: AIProviderName; draft: AISettings; data: AISettingsResponse; wire: AIDraft
+  set: (p: Partial<AISettings>) => void; ro: boolean
+  keys: Record<KeyName, KeyDraft>; setKey: (k: KeyName, v: Partial<KeyDraft>) => void
+  /** The server's last check describes the saved values only. */
+  pristine: boolean
 }
 
-function ProviderCard({ name, rank, count, draft, data, wire, set, onToggle, onMove, keyInput, setKeyInput, clearKey, setClearKey }: CardProps) {
-  const on = rank >= 0
-  const ro = !data.can_edit
+/** Only what the chosen provider needs. */
+function ProviderFields({ name, draft, data, wire, set, ro, keys, setKey, pristine }: FieldsProps) {
   const checked = data.status.checked.find((c) => c.name === name)
-  const inUse = data.status.enabled && data.status.provider === name
-  const [test, setTest] = useState<AITestResult | null>(null)
-  const [testing, setTesting] = useState(false)
-  const runTest = async () => {
-    setTesting(true); setTest(null)
-    try { setTest(await testAIProvider(name, wire)) } catch (e) { setTest({ ok: false, provider: name, error: errorMessage(e) }) } finally { setTesting(false) }
-  }
-  const status = inUse ? { cls: 'badge-ok', text: 'En uso' }
-    : checked?.ok ? { cls: 'badge-info', text: 'Disponible' }
-      : checked ? { cls: 'badge-medio', text: 'No disponible' }
-        : { cls: '', text: 'Deshabilitado' }
-  const keyReady = name !== 'anthropic' || (!clearKey && (data.anthropic_key.set || keyInput.trim().length >= 20))
-  const titleId = `ais-${name}`
+  const keyReady = (k: KeyName, info: AIKeyInfo) => !keys[k].clear && (info.set || keys[k].value.trim().length >= 20)
+  const cloud = isCloud(draft.ollama_url, (data.ollama_key.set && !keys.ollama.clear) || keys.ollama.value.trim() !== '')
+  const ready = name === 'anthropic' ? keyReady('anthropic', data.anthropic_key)
+    : name === 'ollama' && cloud ? keyReady('ollama', data.ollama_key) : true
 
   return (
-    <li className={`ais-card ${on ? '' : 'disabled'}`} aria-labelledby={titleId}>
-      <div className="ais-card-head">
-        <span className="ais-rank" aria-hidden="true">{on ? rank + 1 : '–'}</span>
-        <div className="ais-card-title">
-          <b id={titleId}>{META[name].title}</b>
-          <span className="muted">{META[name].desc}</span>
-        </div>
-        <span className={`chip ${status.cls}`} title={checked?.error}>{status.text}</span>
-        {!ro && on && (
-          <span className="ais-move">
-            <button type="button" className="icon-btn" aria-label={`Subir prioridad de ${META[name].title}`} disabled={rank === 0} onClick={() => onMove(-1)}><Icon name="up" /></button>
-            <button type="button" className="icon-btn" aria-label={`Bajar prioridad de ${META[name].title}`} disabled={rank === count - 1} onClick={() => onMove(1)}><Icon name="down" /></button>
-          </span>
-        )}
-        <button type="button" role="switch" aria-checked={on} aria-label={`Habilitar ${META[name].title}`} className="ais-switch" disabled={ro} onClick={onToggle}><span /></button>
-      </div>
-      {checked && !checked.ok && checked.error && on && <p className="ais-why">{checked.error}</p>}
+    <div className="ais-fields">
+      {pristine && checked && !checked.ok && checked.error && <p className="ais-why">{checked.error}</p>}
 
-      {on && (
-        <div className="ais-fields">
-          {name === 'agy' && (
-            <>
-              {data.agy_bridge && <p className="muted ais-note">La API corre en un contenedor: agy se ejecuta en el host a través del puente.</p>}
-              <ModelField provider="agy" value={draft.agy_model} onChange={(v) => set({ agy_model: v })} wire={wire} ro={ro} defaultLabel="Predeterminado de agy" />
+      {name === 'codex' && (
+        <>
+          {checked?.ok
+            ? <p className="ais-note muted">Usa tu plan de ChatGPT con la sesión de Codex del servidor. No necesita clave.</p>
+            : (
+              <div className="ais-note">
+                Usa tu plan de ChatGPT (Plus, Pro, Business…) sin clave de API, a través de Codex CLI en el servidor. Una sola vez:
+                <code className="ais-cmd">npm i -g @openai/codex && codex login</code>
+                y elige <b>Sign in with ChatGPT</b>.
+              </div>
+            )}
+          <ModelField provider="codex" value={draft.codex_model} onChange={(v) => set({ codex_model: v })} wire={wire} ro={ro} defaultLabel="El predeterminado de Codex" />
+        </>
+      )}
+
+      {name === 'agy' && (
+        <>
+          {data.agy_bridge && <p className="ais-note muted">La API corre en un contenedor: agy se ejecuta en el host a través del puente.</p>}
+          <ModelField provider="agy" value={draft.agy_model} onChange={(v) => set({ agy_model: v })} wire={wire} ro={ro} defaultLabel="Predeterminado de agy" />
+          <details className="ais-more">
+            <summary>Opciones avanzadas</summary>
+            <div className="ais-fields">
               <div className="ais-field">
                 <span className="ais-label" id="ais-effort">Razonamiento</span>
                 <div className="ais-seg" role="radiogroup" aria-labelledby="ais-effort">
@@ -212,44 +235,94 @@ function ProviderCard({ name, rank, count, draft, data, wire, set, onToggle, onM
                   {TIMEOUTS.map((t) => <option key={t} value={t}>{t < 120 ? `${t} s` : `${t / 60} min`}</option>)}
                 </select>
               </label>
-            </>
-          )}
-          {name === 'lmstudio' && (
-            <>
+            </div>
+          </details>
+        </>
+      )}
+
+      {name === 'ollama' && (
+        <>
+          <div className="ais-field ais-wide">
+            <span className="ais-label" id="ais-ollama-where">Dónde</span>
+            <div className="ais-seg" role="radiogroup" aria-labelledby="ais-ollama-where">
+              <button type="button" role="radio" aria-checked={cloud} disabled={ro} onClick={() => set({ ollama_url: OLLAMA_CLOUD })}>Ollama Cloud</button>
+              <button type="button" role="radio" aria-checked={!cloud} disabled={ro} onClick={() => set({ ollama_url: OLLAMA_LOCAL })}>Servidor propio</button>
+            </div>
+          </div>
+          {cloud
+            ? <KeyField id="ais-ollama-key" info={data.ollama_key} draft={keys.ollama} ro={ro} placeholder="Clave de ollama.com/settings/keys" onChange={(v) => setKey('ollama', v)} />
+            : (
               <label className="ais-field">
                 <span className="ais-label">Dirección del servidor</span>
-                <input type="url" value={draft.lmstudio_url} placeholder="http://localhost:1234" disabled={ro} spellCheck={false}
-                  onChange={(e) => set({ lmstudio_url: e.target.value.trim() })} />
+                <input type="url" value={draft.ollama_url} placeholder={OLLAMA_LOCAL} disabled={ro} spellCheck={false}
+                  onChange={(e) => set({ ollama_url: e.target.value.trim() })} />
               </label>
-              <ModelField provider="lmstudio" value={draft.lmstudio_model} onChange={(v) => set({ lmstudio_model: v })} wire={wire} ro={ro} defaultLabel="El primero cargado en LM Studio" />
-            </>
-          )}
-          {name === 'anthropic' && (
-            <>
-              <div className="ais-field">
-                <label className="ais-label" htmlFor="ais-key">Clave de API</label>
-                <input id="ais-key" aria-describedby="ais-key-help" type="password" autoComplete="off" spellCheck={false} disabled={ro} value={keyInput}
-                  placeholder={clearKey ? 'Se quitará al guardar' : data.anthropic_key.set ? (data.anthropic_key.source === 'env' ? '•••••••• definida en el servidor' : '•••••••• guardada (cifrada)') : 'sk-ant-…'}
-                  onChange={(e) => setKeyInput(e.target.value)} />
-                <span className="ais-help" id="ais-key-help">Se guarda cifrada y nunca se vuelve a mostrar.{data.anthropic_key.source === 'ui' && !ro && !clearKey && <> <button type="button" className="ais-inline" onClick={() => setClearKey(true)}>Quitar la clave guardada</button></>}{clearKey && <> <button type="button" className="ais-inline" onClick={() => setClearKey(false)}>Deshacer</button></>}</span>
-              </div>
-              <ModelField provider="anthropic" value={draft.anthropic_model} onChange={(v) => set({ anthropic_model: v })} wire={wire} ro={ro || !keyReady} defaultLabel="Predeterminado del servidor" disabledHint={!keyReady ? 'Agrega una clave para ver los modelos.' : undefined} />
-            </>
-          )}
-          {!ro && (
-            <div className="ais-test">
-              <button type="button" className="btn btn-sm" onClick={runTest} disabled={testing || !keyReady}>{testing ? 'Probando…' : 'Probar conexión'}</button>
-              <span aria-live="polite">
-                {test && (test.ok
-                  ? <span className="ais-ok"><Icon name="check" /> Respondió en {((test.latency_ms ?? 0) / 1000).toFixed(1).replace('.', ',')} s con <span className="mono">{test.model}</span></span>
-                  : <span className="ais-err">{test.stage === 'ping' ? 'Disponible, pero no respondió: ' : ''}{test.error}</span>)}
-                {!test && !testing && <span className="muted">Hace una consulta mínima real con estos valores, sin guardarlos.</span>}
-              </span>
-            </div>
-          )}
-        </div>
+            )}
+          <ModelField key={cloud ? 'cloud' : 'local'} provider="ollama" value={draft.ollama_model} onChange={(v) => set({ ollama_model: v })} wire={wire}
+            ro={ro || !ready} defaultLabel="Elige un modelo" disabledHint={!ready ? 'Agrega la clave para ver los modelos.' : undefined} />
+        </>
       )}
-    </li>
+
+      {name === 'lmstudio' && (
+        <>
+          <label className="ais-field">
+            <span className="ais-label">Dirección del servidor</span>
+            <input type="url" value={draft.lmstudio_url} placeholder="http://localhost:1234" disabled={ro} spellCheck={false}
+              onChange={(e) => set({ lmstudio_url: e.target.value.trim() })} />
+          </label>
+          <ModelField provider="lmstudio" value={draft.lmstudio_model} onChange={(v) => set({ lmstudio_model: v })} wire={wire} ro={ro} defaultLabel="El primero cargado en LM Studio" />
+        </>
+      )}
+
+      {name === 'anthropic' && (
+        <>
+          <KeyField id="ais-anthropic-key" info={data.anthropic_key} draft={keys.anthropic} ro={ro} placeholder="sk-ant-…" onChange={(v) => setKey('anthropic', v)} />
+          <ModelField provider="anthropic" value={draft.anthropic_model} onChange={(v) => set({ anthropic_model: v })} wire={wire} ro={ro || !ready}
+            defaultLabel="Predeterminado del servidor" disabledHint={!ready ? 'Agrega una clave para ver los modelos.' : undefined} />
+        </>
+      )}
+
+      {!ro && <TestRow name={name} wire={wire} disabled={!ready} />}
+    </div>
+  )
+}
+
+function KeyField({ id, info, draft, ro, placeholder, onChange }: {
+  id: string; info: AIKeyInfo; draft: KeyDraft; ro: boolean; placeholder: string; onChange: (v: Partial<KeyDraft>) => void
+}) {
+  return (
+    <div className="ais-field">
+      <label className="ais-label" htmlFor={id}>Clave de API</label>
+      <input id={id} aria-describedby={`${id}-help`} type="password" autoComplete="off" spellCheck={false} disabled={ro} value={draft.value}
+        placeholder={draft.clear ? 'Se quitará al guardar' : info.set ? (info.source === 'env' ? '•••••••• definida en el servidor' : '•••••••• guardada (cifrada)') : placeholder}
+        onChange={(e) => onChange({ value: e.target.value, clear: false })} />
+      <span className="ais-help" id={`${id}-help`}>
+        Se guarda cifrada y nunca se vuelve a mostrar.
+        {info.source === 'ui' && !ro && !draft.clear && <> <button type="button" className="ais-inline" onClick={() => onChange({ clear: true, value: '' })}>Quitar</button></>}
+        {draft.clear && <> <button type="button" className="ais-inline" onClick={() => onChange({ clear: false })}>Deshacer</button></>}
+      </span>
+    </div>
+  )
+}
+
+function TestRow({ name, wire, disabled }: { name: AIProviderName; wire: AIDraft; disabled: boolean }) {
+  const [test, setTest] = useState<AITestResult | null>(null)
+  const [testing, setTesting] = useState(false)
+  useEffect(() => setTest(null), [name])
+  const run = async () => {
+    setTesting(true); setTest(null)
+    try { setTest(await testAIProvider(name, wire)) } catch (e) { setTest({ ok: false, provider: name, error: errorMessage(e) }) } finally { setTesting(false) }
+  }
+  return (
+    <div className="ais-test">
+      <button type="button" className="btn btn-sm" onClick={run} disabled={testing || disabled}>{testing ? 'Probando…' : 'Probar conexión'}</button>
+      <span aria-live="polite">
+        {test && (test.ok
+          ? <span className="ais-ok"><Icon name="check" /> Respondió en {((test.latency_ms ?? 0) / 1000).toFixed(1).replace('.', ',')} s con <span className="mono">{test.model}</span></span>
+          : <span className="ais-err">{test.stage === 'ping' ? 'Disponible, pero no respondió: ' : ''}{test.error}</span>)}
+        {!test && !testing && <span className="muted">Una consulta mínima real, sin guardar.</span>}
+      </span>
+    </div>
   )
 }
 
