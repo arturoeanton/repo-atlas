@@ -92,6 +92,10 @@ func TestLocalDir(t *testing.T) {
 			}
 		}
 		fmt.Println("AUD-FLOWS", len(ws.Flows), "with>1 step", with)
+		// What a sequence shows leaving a repo and the topology does not draw.
+		for _, u := range flows.Uncovered(ws.Topology, ws.Flows) {
+			fmt.Println("AUD-INCOHERENT", u)
+		}
 		// The C4 containers: what talks to what once a repo is opened into
 		// its deployables.
 		m := c4.Build(name, ws.Repos, ws.Topology, ws.Flows)
