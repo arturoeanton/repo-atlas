@@ -47,8 +47,8 @@ audit() {
   if grep -q "^--- FAIL\|^panic" "$C/audit.one"; then
     echo "AUDIT FAIL $2"; grep -m3 "panic\|FAIL" "$C/audit.one"; fail=1
   fi
-  grep -E "^AUD-EDGE" "$C/audit.one" | sed -E 's/ @ .*//; s/\] .*/]/' | sort -u | sed "s|^|$2 |" >>"$3"
-  grep -E "^AUD-C4|^AUD-UNIT" "$C/audit.one" | sort -u | sed "s|^|$2 |" >>"$3"
+  grep -E "^AUD-EDGE" "$C/audit.one" | sed -E 's/ @ .*//; s/\] .*/]/' | LC_ALL=C sort -u | sed "s|^|$2 |" >>"$3"
+  grep -E "^AUD-C4|^AUD-UNIT" "$C/audit.one" | LC_ALL=C sort -u | sed "s|^|$2 |" >>"$3"
   grep -E "^AUD-FLOWS|^AUD-E " "$C/audit.one" | sed "s|^|$2 |" >>"$3"
 }
 

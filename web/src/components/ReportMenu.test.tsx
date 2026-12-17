@@ -33,7 +33,7 @@ describe('ReportMenu', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/workspaces/acme/report.pdf', expect.objectContaining({ credentials: 'same-origin' }))
     expect(screen.getByRole('status')).toHaveTextContent('Generando PDF… puede tardar ~20 s')
     expect(screen.getByRole('button', { name: /Generando PDF/ })).toBeDisabled()
-    resolve(new Response(new Blob(['%PDF-1.7']), { status: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="repoatlas-acme-2026-12-16.pdf"' } }))
+    resolve(new Response('%PDF-1.7', { status: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="repoatlas-acme-2026-12-16.pdf"' } }))
     await waitFor(() => expect(click).toHaveBeenCalled())
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
