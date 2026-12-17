@@ -124,3 +124,20 @@ test('la secuencia abre en su origen y sigue al paso elegido', async ({ page }) 
   await page.keyboard.press('Enter')
   await expect.poll(left).toBeGreaterThan(100)
 })
+
+// A diagram wider than its card says that it continues, on the side where
+// there is more, and stops saying it once the reader gets to the end.
+test('un diagrama más ancho que su tarjeta avisa que sigue', async ({ page }) => {
+  await analyzedDemo(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/w/acme/states')
+  const diagram = page.locator('svg[role="img"][aria-label^="Máquina de estados"]')
+  await expect(diagram).toBeVisible()
+  const wide = await diagram.evaluate((svg) => { const box = svg.parentElement!.parentElement!; return box.scrollWidth > box.clientWidth + 4 })
+  test.skip(!wide, 'la máquina abierta cabe entera')
+  const more = page.locator('[data-more="right"]')
+  await expect(more).toBeVisible()
+  await diagram.evaluate((svg) => { const box = svg.parentElement!.parentElement!; box.scrollLeft = box.scrollWidth })
+  await expect(more).toHaveCount(0)
+  await expect(page.getByText('← sigue')).toBeVisible()
+})
