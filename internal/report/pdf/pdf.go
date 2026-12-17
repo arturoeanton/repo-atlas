@@ -135,6 +135,9 @@ func (r *Renderer) Render(ctx context.Context, htmlDoc string, opt Options) ([]b
 		chromedp.Flag("disable-component-update", true),
 		chromedp.Flag("disable-domain-reliability", true),
 		chromedp.Flag("no-pings", true),
+		// A loaded machine can take longer than the library's own limit to
+		// start the browser: the time of the whole render is the only limit.
+		chromedp.StartTimeout(0),
 	)
 	// Inside a container Chrome's sandbox needs user namespaces that the
 	// default seccomp profile blocks; the image sets CHROME_NO_SANDBOX=true.
