@@ -20,6 +20,11 @@ import (
 type importSDK struct {
 	bind map[string]map[string]sdk.Lib // file -> imported name -> library
 	vars map[string]map[string]sdk.Lib // file -> variable -> library
+	// names are the collections, tables and indexes the code binds to a
+	// variable («users = db["users"]», «orders = dynamodb.Table("orders")»),
+	// dbs the databases («db = client["shop"]»), by file and variable.
+	names map[string]map[string]string
+	dbs   map[string]map[string]string
 }
 
 var (
@@ -166,7 +171,105 @@ func (d *detector) buildImportSDK() *importSDK {
 			}
 		}
 	}
+	d.importNames(x)
 	return x
+}
+
+var (
+	nameAssignRe = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?(?:const|let|var)?[ \t]*(?:this\.|self\.)?([A-Za-z_]\w*)[ \t]*(?::[^=\n]{1,60})?=[ \t]*(?:await[ \t]+)?(?:this\.|self\.)?([A-Za-z_]\w*)(?:\.(\w+)\([ \t]*["']([\w.\-]+)["'][^)\n]*\)|\[["']([\w.\-]+)["']\]|\.([A-Za-z_]\w*))[ \t]*;?[ \t]*$`)
+	builtRe      = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?(?:const|let|var)?[ \t]*(?:this\.|self\.)?([A-Za-z_]\w*)[ \t]*(?::[^=\n]{1,60})?=[ \t]*(?:await[ \t]+)?(?:new[ \t]+)?([A-Za-z_]\w*)[\w.]*\(`)
+	dbOpRe       = regexp.MustCompile(`^(?:db|database|Database|get_database|getDatabase|get_database_client|getDb)$`)
+	collOpRe     = regexp.MustCompile(`^(?:collection|Collection|get_collection|getCollection|Table|table|container|Container|get_container_client|getContainer|index|Index|bucket|Bucket)$`)
+	collChainRe  = regexp.MustCompile(`\.(?:collection|get_collection|getCollection|Table|container|get_container_client|getContainer)\(\s*["']([\w.\-]+)["']`)
+	tableArgRe   = regexp.MustCompile(`\bTableName["']?\s*[:=]\s*["']([\w.\-]+)["']`)
+	indexArgRe   = regexp.MustCompile(`\bindex["']?\s*[:=]\s*["']([\w.\-*]+)["']`)
+)
+
+// importNames reads the names the code gives to what it stores in: the
+// database a client opens, the collection, table or index a variable is.
+func (d *detector) importNames(x *importSDK) {
+	x.names, x.dbs = map[string]map[string]string{}, map[string]map[string]string{}
+	put := func(m map[string]map[string]string, file, k, v string) {
+		if m[file] == nil {
+			m[file] = map[string]string{}
+		}
+		if _, dup := m[file][k]; !dup {
+			m[file][k] = v
+		}
+	}
+	for file, vs := range x.vars {
+		if ext := path.Ext(file); ext == ".java" || ext == ".kt" {
+			continue
+		}
+		src := string(d.in.Sources[file])
+		if src == "" || len(src) > 2<<20 {
+			continue
+		}
+		// A variable built from an imported name is a client, not a database.
+		clients := map[string]bool{}
+		for _, m := range builtRe.FindAllStringSubmatch(src, 200) {
+			if _, ok := x.bind[file][m[2]]; ok {
+				clients[m[1]] = true
+			}
+		}
+		for _, m := range nameAssignRe.FindAllStringSubmatch(src, 400) {
+			lhs, from := m[1], m[2]
+			lib, ok := vs[from]
+			if !ok || !lib.Store() {
+				continue
+			}
+			name := m[4] + m[5] + m[6]
+			switch {
+			case m[3] != "" && dbOpRe.MatchString(m[3]):
+				put(x.dbs, file, lhs, name)
+			case m[3] != "" && collOpRe.MatchString(m[3]):
+				put(x.names, file, lhs, name)
+				put(x.dbs, file, lhs, x.dbs[file][from])
+			case m[3] != "":
+				// some other call: not a name
+			case clients[from] && lib.Cat == sdk.CatDoc:
+				put(x.dbs, file, lhs, name) // client["shop"], client.shop
+			case !clients[from] && lib.Cat == sdk.CatDoc && path.Ext(file) == ".py":
+				put(x.names, file, lhs, name) // db["users"], db.users
+				put(x.dbs, file, lhs, x.dbs[file][from])
+			}
+		}
+	}
+}
+
+// importStoreNames puts on an access the names the code gives to what it
+// reads or writes.
+func (d *detector) importStoreNames(o *model.Outbound, c model.Call, root, rest, text string, lib sdk.Lib) {
+	file := c.Path
+	if db := d.imp.dbs[file][root]; db != "" && lib.Cat == sdk.CatDoc {
+		o.Store = db
+	}
+	name := d.imp.names[file][root]
+	if name == "" {
+		if m := collChainRe.FindStringSubmatch(c.Callee); m != nil {
+			name = m[1]
+		}
+	}
+	if name == "" {
+		if m := tableArgRe.FindStringSubmatch(text); m != nil {
+			name = m[1]
+		} else if lib.Cat == sdk.CatSearch {
+			if m := indexArgRe.FindStringSubmatch(text); m != nil {
+				name = m[1]
+			}
+		}
+	}
+	// db.users.find_one(…): the attribute between the database and the call
+	if name == "" && lib.Cat == sdk.CatDoc && path.Ext(file) == ".py" && !strings.ContainsAny(rest, "()[]") {
+		if parts := strings.Split(rest, "."); len(parts) == 2 {
+			if _, isDB := d.imp.dbs[file][root]; isDB {
+				name = parts[0]
+			}
+		}
+	}
+	if name != "" {
+		o.Tables = []string{name}
+	}
 }
 
 // importSDKOut is goSDKOut for the languages whose imports say what a name
@@ -216,6 +319,13 @@ func (d *detector) importSDKOut(c model.Call, recv string, ev model.Evidence) (h
 		o := model.Outbound{Kind: model.OutDB, DB: lib.Kind, Method: c.Name, Access: "read", FromFunc: c.Func, Resolved: true, Evidence: ev}
 		text := ""
 		for _, a := range c.Args {
+			if a.Key != "" {
+				text += a.Key + "=" // put_item(TableName="orders")
+			}
+			if a.Kind == "string" {
+				text += `"` + a.Value + `" `
+				continue
+			}
 			text += a.Value + " "
 		}
 		if m := awsCommandRe.FindStringSubmatch(text); m != nil {
@@ -228,6 +338,8 @@ func (d *detector) importSDKOut(c model.Call, recv string, ev model.Evidence) (h
 			if m := jsBucketRe.FindStringSubmatch(text); m != nil {
 				o.Store = m[1]
 			}
+		} else {
+			d.importStoreNames(&o, c, root, rest, text, lib)
 		}
 		d.addOut(o)
 		return true, lib

@@ -241,6 +241,8 @@ Muestra los endpoints, las llamadas salientes, los flujos y, opcionalmente, los 
 
 **Clientes propios y configuración.** Un front casi nunca llama a `fetch` con la URL entera: se leen las instancias de axios con su `baseURL`, los clientes OpenAPI generados (`client.get({ url })`, `__request(OpenAPI, …)`) y las funciones del repo que envuelven a `fetch`. En Python se siguen los ajustes que el programa escribe una vez (`app.config["ORDERS_URI"] = 'http://{}/orders'.format(os.environ.get(…))`) y las cadenas armadas con `.format` o f-strings. La dirección de cada variable es la que el despliegue declara para ese programa, incluidos los `ConfigMap` que toma con `envFrom`. Un `pom.xml`/`build.gradle` de Spring Boot, jib o Quarkus, un `package.json` con `start`, un proyecto Python con scripts o `manage.py` son desplegables aunque no tengan Dockerfile. El motor de la base sale de la configuración del ORM (`provider` de Prisma, `dialect` de Sequelize/Knex/TypeORM).
 
+**Nombres fuera de SQL.** En Python y JS/TS se leen la base y la colección de Mongo (`client["shop"]`, `db.collection("users")`), la tabla de DynamoDB (`dynamodb.Table("orders")`, `TableName`) y el índice de Elasticsearch. En Go, el topic de Kafka se lee donde el código lo escribe —el literal del mensaje, del `Writer` o del `ReaderConfig`— y se sigue hasta su valor, incluso si es una variable de paquete que sale de una función con un valor por defecto.
+
 Además detecta:
 - **Configuración**: compose, k8s, `.env.example`, `application.yml` y `appsettings.json`, para saber a qué servicio apunta cada URL.
 - **Dueños**: CODEOWNERS.
