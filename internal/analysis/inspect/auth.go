@@ -164,7 +164,9 @@ func (c *repoCtx) authSignals() []authSignal {
 	return out
 }
 
-func authKind(text, repoText string) string {
+// authKind names the mechanism a piece of text speaks of; when it names
+// none, the one the repo as a whole uses (repoAuthKind, computed once).
+func authKind(text, fallback string) string {
 	t := strings.ToLower(text)
 	switch {
 	case strings.Contains(t, "apikey") || strings.Contains(t, "api_key") || strings.Contains(t, "api-key") || strings.Contains(t, "x-api-key"):
@@ -176,6 +178,11 @@ func authKind(text, repoText string) string {
 	case strings.Contains(t, "session") || strings.Contains(t, "cookie") || strings.Contains(t, "login_required"):
 		return "session"
 	}
+	return fallback
+}
+
+// repoAuthKind is the mechanism the repo's auth code speaks of.
+func repoAuthKind(repoText string) string {
 	rt := strings.ToLower(repoText)
 	switch {
 	case strings.Contains(rt, "jwt") || strings.Contains(rt, "bearer"):
@@ -396,7 +403,7 @@ func (c *repoCtx) classAnnotations(class, path string) []model.Annotation {
 // explicit is true when the code declares the route public on purpose
 // (permitAll, a prefix the auth middleware lets through): it stays in the
 // attack surface but is not reported as a finding.
-func (c *repoCtx) entryAuth(e model.Entry, signals []authSignal, repoText string) (kind string, explicit bool) {
+func (c *repoCtx) entryAuth(e model.Entry, signals []authSignal, repoText, repoKind string) (kind string, explicit bool) {
 	f := c.byPath[e.Evidence.Path]
 	fn, hasFn := c.byID[e.HandlerFunc]
 	// Annotations on the handler or its class (and base classes);
@@ -423,12 +430,12 @@ func (c *repoCtx) entryAuth(e model.Entry, signals []authSignal, repoText string
 				for _, x := range a.Args {
 					args = append(args, x.Value)
 				}
-				return authKind(a.Name+" "+strings.Join(args, " "), repoText), true
+				return authKind(a.Name+" "+strings.Join(args, " "), repoKind), true
 			}
 		}
 		// FastAPI/Flask dependencies in the signature.
 		if sig := c.signature(fn); dependsAuthRe.MatchString(sig) {
-			return authKind(sig, repoText), true
+			return authKind(sig, repoKind), true
 		}
 	}
 	// Middleware in the registration chain (Express, chi With, ASP.NET RequireAuthorization).
@@ -441,7 +448,7 @@ func (c *repoCtx) entryAuth(e model.Entry, signals []authSignal, repoText string
 			return AuthNone, false
 		}
 		if authWordRe.MatchString(reg) {
-			return authKind(reg, repoText), true
+			return authKind(reg, repoKind), true
 		}
 		// The router the route is registered on (groups, closures, mount functions).
 		if f.Lang == langGo || f.Lang == langJS {
@@ -450,7 +457,7 @@ func (c *repoCtx) entryAuth(e model.Entry, signals []authSignal, repoText string
 					if exemptFrom(ev, e.Route) {
 						return AuthNone, true
 					}
-					return authKind(ev, repoText), true
+					return authKind(ev, repoKind), true
 				}
 			}
 		}
@@ -475,11 +482,11 @@ func (c *repoCtx) entryAuth(e model.Entry, signals []authSignal, repoText string
 				}
 			}
 		}
-		return authKind(s.text, repoText), true
+		return authKind(s.text, repoKind), true
 	}
 	if e.Kind == model.EntryGRPC {
 		if m := grpcAuthRe.FindString(repoText); m != "" {
-			return authKind(m, repoText), true
+			return authKind(m, repoKind), true
 		}
 		return AuthUnknown, false
 	}
@@ -543,6 +550,7 @@ func (c *repoCtx) authSurface() ([]PublicEntry, []SurfaceItem) {
 		}
 	}
 	repoText := b.String()
+	repoKind := repoAuthKind(repoText)
 	var pub []PublicEntry
 	var unauth []SurfaceItem
 	entries := append([]model.Entry{}, c.r.Entries...)
@@ -557,7 +565,7 @@ func (c *repoCtx) authSurface() ([]PublicEntry, []SurfaceItem) {
 			continue
 		}
 		ev := model.Evidence{Repo: c.name, Path: e.Evidence.Path, Line: e.Evidence.Line, Snippet: clip(redact(e.Evidence.Snippet), 200)}
-		kind, explicit := c.entryAuth(e, signals, repoText)
+		kind, explicit := c.entryAuth(e, signals, repoText, repoKind)
 		pub = append(pub, PublicEntry{Repo: c.name, Trigger: trigger(e), Auth: kind, Evidence: ev})
 		if kind != AuthNone || e.Kind != model.EntryHTTP || skipRouteRe.MatchString(e.Route) || (e.Route == "/" && e.Method == "GET") {
 			continue

@@ -46,7 +46,10 @@ function TopologyView({ slug, ws, selection, onSelect, mode, onMode, container, 
   const topo = useTopology(slug, ws.result_id)
   const flows = useFlows(slug, ws.result_id)
   const { highlights, roleOf, setHighlights } = useHighlights()
-  const [layout, setLayout] = useState<Layout | null>(null)
+  // The layout belongs to the graph it was computed for: a view is never
+  // drawn with the boxes of the one before it, and each layout gets a fresh
+  // canvas (React Flow keeps what it measured of the nodes it had).
+  const [laid, setLaid] = useState<{ of: Topology; layout: Layout; rev: number } | null>(null)
   const [layoutErr, setLayoutErr] = useState('')
   const canData = !!topo.data && hasDataView(topo.data)
   const c4 = useC4(slug, ws.result_id)
@@ -70,7 +73,8 @@ function TopologyView({ slug, ws, selection, onSelect, mode, onMode, container, 
   useEffect(() => {
     if (!data) return
     let alive = true
-    layoutTopology(data).then((l) => alive && setLayout(l)).catch((e: Error) => alive && setLayoutErr(e.message))
+    setLayoutErr('')
+    layoutTopology(data).then((l) => alive && setLaid((p) => ({ of: data, layout: l, rev: (p?.rev ?? 0) + 1 }))).catch((e: Error) => alive && setLayoutErr(e.message))
     return () => { alive = false }
   }, [data])
 
@@ -90,6 +94,7 @@ function TopologyView({ slug, ws, selection, onSelect, mode, onMode, container, 
   const selNodeId = selection?.type === 'node' ? selection.id : undefined
   const selEdgeId = selection?.type === 'edge' ? selection.id : undefined
   const lastNode = useLastNode(selNodeId)
+  const layout = laid && laid.of === data ? laid.layout : null
   const boxes = layout?.boxes
 
   const nodes = useMemo<Node[]>(() => {
@@ -182,7 +187,7 @@ function TopologyView({ slug, ws, selection, onSelect, mode, onMode, container, 
         </div>
         {layoutErr && <div className="error-box" style={{ margin: 16 }}>No se pudo calcular el diagrama: {layoutErr}</div>}
         {!data.nodes.length && <div className="gv-canvas empty" style={{ height: 240 }}>Los flujos de este contenedor no cruzan componentes.</div>}
-        {!data.nodes.length ? null : boxes ? <GraphCanvas nodes={nodes} edges={edges} label="Mapa de nodos y conexiones" onSelectNode={selectNode} onSelectEdge={selectEdge} />
+        {!data.nodes.length ? null : boxes ? <GraphCanvas key={laid?.rev} nodes={nodes} edges={edges} label="Mapa de nodos y conexiones" onSelectNode={selectNode} onSelectEdge={selectEdge} />
           : !layoutErr && <div className="gv-canvas empty" style={{ height: 540 }}>Calculando diagrama…</div>}
         {mode === 'datos' && canData && <StoresPanel stores={topo.data?.stores ?? []} onSelect={selectNode} />}
       </section>
