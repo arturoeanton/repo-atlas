@@ -1384,6 +1384,11 @@ func (d *detector) httpCall(c model.Call, recv string) (model.Outbound, bool) {
 	if isJSPath(c.Path) {
 		own, method, prefix, ownOK = d.jsClientCall(c, recv)
 	}
+	if strings.HasSuffix(c.Path, ".dart") {
+		if own, ownOK = dartURL(c, recv); ownOK {
+			method = httpVerbs[strings.ToLower(lname)]
+		}
+	}
 	switch {
 	case ownOK:
 		urlArg = &own

@@ -130,14 +130,15 @@ func (r *Resolver) Ident(name, funcID string) (string, bool) {
 		return "${" + k + "}", false
 	}
 	file, _, _ := strings.Cut(funcID, "#")
-	pick := func(cs []model.Const) (string, bool) {
+	pick := func(cs []model.Const, member bool) (string, bool) {
 		// The value assigned in the same function, then the one declared in
 		// the same file (two classes may each have their own «baseUrl»), then
 		// the repo's.
 		var global, local *model.Const
 		for i := range cs {
 			c := cs[i]
-			if c.Func != "" && c.Func == funcID {
+			// «credentials.url» is not the local «url» of the function.
+			if c.Func != "" && c.Func == funcID && !member {
 				return r.constValue(c)
 			}
 			if c.Func == "" && global == nil {
@@ -157,7 +158,10 @@ func (r *Resolver) Ident(name, funcID string) (string, bool) {
 	}
 	partial := ""
 	for _, n := range []string{name, lastSeg(name)} {
-		v, ok := pick(r.consts[n])
+		if n != name && strings.HasSuffix(file, ".dart") && !dartConstOwner(name) {
+			break // «invoice.id» is a field of an object, not the constant «id»
+		}
+		v, ok := pick(r.consts[n], n != name)
 		if ok {
 			return v, true
 		}
@@ -166,6 +170,19 @@ func (r *Resolver) Ident(name, funcID string) (string, bool) {
 		}
 	}
 	return partial, false
+}
+
+// dartConstOwner reports whether the qualifier of «Owner.name» can hold a
+// constant in Dart: a type (UpperCamel by the language's convention), the
+// object itself or its widget.
+func dartConstOwner(name string) bool {
+	i := strings.LastIndexByte(name, '.')
+	if i <= 0 {
+		return false
+	}
+	q := lastSeg(name[:i])
+	q = strings.TrimLeft(q, "_")
+	return q == "this" || q == "widget" || q == "super" || q != "" && q[0] >= 'A' && q[0] <= 'Z'
 }
 
 func (r *Resolver) constValue(c model.Const) (string, bool) {
@@ -196,7 +213,9 @@ func (r *Resolver) constValue(c model.Const) (string, bool) {
 				all = false
 				return "${" + k + "}"
 			}
-			if inner == "?" || inner == c.Name {
+			// «url = credentials.url + "/x"»: the field of another value
+			// that shares the constant's name is not the constant.
+			if inner == "?" || inner == c.Name || lastSeg(inner) == c.Name {
 				all = false
 				return m
 			}
