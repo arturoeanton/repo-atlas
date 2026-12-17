@@ -652,11 +652,18 @@ func (b *builder) walk(repo, funcID string, depth int) {
 			continue
 		}
 		ts := b.resolveCall(repo, c, f)
+		if len(ts) == 0 {
+			// «executor.submit(self.sync)», «items.map(toDTO)», «Thread(target=run)»:
+			// a function of the repo handed to someone who calls it.
+			b.callbacks(repo, c, f, self, depth, ev)
+		}
 		switch {
 		case len(ts) == 1:
 			t := ts[0]
 			to := b.comp(repo, t.fn)
-			if t.iface != "" && to != self && !trivialTarget(c.Name, t.fn, len(b.ix.calls[repo][t.fn.ID])) && !b.visited[t.fn.ID] {
+			// Through a port even «GetLimits()» is a step: the caller asks
+			// another component, it does not read a field.
+			if t.iface != "" && to != self && !trivialName(c.Name, t.fn) && !b.visited[t.fn.ID] {
 				// Dispatch through an interface with one implementation (a
 				// hexagonal port): caller → port → adapter.
 				port := b.addComp(component{key: t.iface, label: t.iface, layer: LayerPort, repo: repo, lang: f.Lang})
@@ -755,6 +762,49 @@ func langFamily(p string) string {
 // plainName drops the separators of a file or variable name.
 func plainName(s string) string {
 	return strings.NewReplacer(".", "", "-", "", "_", "").Replace(strings.ToLower(s))
+}
+
+// callbacks follows the functions of the repo a call receives as arguments:
+// whoever receives one calls it (an executor, a thread, a collection
+// method, a retry helper). The function must resolve by itself — a method
+// of a typed receiver, or a function of the same file or class — and the
+// name must not be a variable the caller assigned.
+func (b *builder) callbacks(repo string, c model.Call, f model.Function, self string, depth int, ev model.Evidence) {
+	for _, a := range c.Args {
+		if a.Kind != "ident" || !callbackRe.MatchString(a.Value) {
+			continue
+		}
+		name := lastSeg(a.Value)
+		if len(b.ix.byName[repo][strings.ToLower(name)]) == 0 || b.assignedIn(repo, f.ID, a.Value) {
+			continue
+		}
+		pc := model.Call{Path: c.Path, Line: c.Line, Func: c.Func, Callee: a.Value, Name: name}
+		ts := b.resolveCall(repo, pc, f)
+		if len(ts) != 1 || b.visited[ts[0].fn.ID] || ts[0].fn.Test || isConstructor(ts[0].fn) || trivialTarget(name, ts[0].fn, len(b.ix.calls[repo][ts[0].fn.ID])) {
+			continue
+		}
+		t := ts[0]
+		if to := b.comp(repo, t.fn); to != self {
+			prev := b.push(Step{From: self, To: to, Label: callLabel(t.fn), Kind: StepCall, Confidence: model.ConfMedium, Evidence: ev}, false)
+			b.walk(repo, t.fn.ID, depth+1)
+			b.cur = prev
+		} else {
+			b.walk(repo, t.fn.ID, depth+1)
+		}
+	}
+}
+
+var callbackRe = regexp.MustCompile(`^[A-Za-z_][\w]*(?:\.[A-Za-z_]\w*){0,2}$`)
+
+// assignedIn reports whether a function assigns a variable of that name
+// from a call (then the name is a value, not a function of the repo).
+func (b *builder) assignedIn(repo, funcID, name string) bool {
+	for _, c := range b.ix.calls[repo][funcID] {
+		if c.Assign == name {
+			return true
+		}
+	}
+	return false
 }
 
 // shortType drops the type arguments of a message: «IdentifiedCommand<…>».

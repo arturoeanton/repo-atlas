@@ -171,3 +171,180 @@ def create_app():
 		t.Errorf("el handler no llega a la clase ni a la tabla:\n%s", got)
 	}
 }
+
+// A getter-shaped method reached through an interface is a call to another
+// component (the port and its service), not an accessor to hide; the same
+// name on a plain data type with no calls is one.
+func TestGetterThroughPortIsAStep(t *testing.T) {
+	fl := build(t, "catalog", map[string]string{
+		"Controllers/LimitsController.cs": `[ApiController]
+[Route("api/limits")]
+public class LimitsController : ControllerBase {
+    private readonly ILimitsProvider _limits;
+    private readonly Settings _settings;
+    [HttpGet]
+    public IActionResult Get() {
+        var name = _settings.GetName();
+        return Ok(_limits.GetLimits());
+    }
+}`,
+		"Services/LimitsProvider.cs": `public interface ILimitsProvider { Limits GetLimits(); }
+public class LimitsProvider : ILimitsProvider {
+    public Limits GetLimits() { return _fixed; }
+}
+public class Settings {
+    public string GetName() { return _name; }
+}`,
+	})
+	got := strings.Join(steps(flowFor(t, fl, "GET /api/limits")), "\n")
+	if !strings.Contains(got, `"ILimitsProvider.GetLimits()"`) || !strings.Contains(got, `"LimitsProvider.GetLimits()"`) {
+		t.Errorf("el despacho por el puerto no está:\n%s", got)
+	}
+	if strings.Contains(got, "GetName") {
+		t.Errorf("un getter de un tipo de datos es un paso:\n%s", got)
+	}
+}
+
+// Two programs of one repo: a gRPC call from one reaches the handler of the
+// other; a service no analyzed code implements is shown as what it is.
+func TestCallBetweenProgramsOfOneRepo(t *testing.T) {
+	r, src := repoProtos(t, "shop", detect.ProtoIndex{"CartService": {{Name: "GetCart", Output: "Cart"}}, "CurrencyService": {{Name: "Convert", Output: "Money"}}}, map[string]string{
+		"src/checkout/main.go": `package main
+
+import (
+	"context"
+	"net/http"
+
+	pb "shop/genproto"
+	"google.golang.org/grpc"
+)
+
+type server struct {
+	cart     pb.CartServiceClient
+	currency pb.CurrencyServiceClient
+}
+
+func main() {
+	conn, _ := grpc.Dial("cart:7070")
+	s := &server{cart: pb.NewCartServiceClient(conn), currency: pb.NewCurrencyServiceClient(conn)}
+	http.HandleFunc("/checkout", s.checkout)
+}
+
+func (s *server) checkout(w http.ResponseWriter, r *http.Request) {
+	s.cart.GetCart(context.Background(), &pb.GetCartRequest{})
+	s.currency.Convert(context.Background(), &pb.ConvertRequest{})
+}
+`,
+		"src/cart/server.py": `import grpc
+import shop_pb2_grpc
+
+class CartService(shop_pb2_grpc.CartServiceServicer):
+    def GetCart(self, request, context):
+        return load_cart(request)
+
+def load_cart(request):
+    return cursor.execute("SELECT * FROM carts WHERE user_id = %s")
+
+def serve():
+    server = grpc.server()
+    shop_pb2_grpc.add_CartServiceServicer_to_server(CartService(), server)
+`,
+	})
+	r.Units = []model.Deployable{{Name: "checkout", Dir: "src/checkout", Kind: model.UnitService}, {Name: "cart", Dir: "src/cart", Kind: model.UnitService}}
+	repos := []model.RepoResult{r}
+	fl := BuildWithSources(repos, graph.Build(repos), map[string]map[string][]byte{"shop": src})
+	var got string
+	for _, f := range fl {
+		if strings.Contains(f.Trigger, "/checkout") {
+			got = strings.Join(steps(f), "\n")
+		}
+	}
+	if got == "" {
+		var ts []string
+		for _, f := range fl {
+			ts = append(ts, f.Trigger)
+		}
+		t.Fatalf("sin flujo de /checkout: %v", ts)
+	}
+	for _, want := range []string{
+		`cmp:shop:CartService "GetCart · gRPC"`, // into the other program…
+		"carts",                                 // …down to its table
+		`ext:grpc:currencyservice "Convert · gRPC"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("falta %q en:\n%s", want, got)
+		}
+	}
+	// One program alone: nothing to tell apart, nothing linked inside it.
+	r.Units = nil
+	repos = []model.RepoResult{r}
+	for _, f := range BuildWithSources(repos, graph.Build(repos), map[string]map[string][]byte{"shop": src}) {
+		if strings.Contains(f.Trigger, "/checkout") && strings.Contains(strings.Join(steps(f), "\n"), "cmp:shop:CartService") {
+			t.Error("un repo de un solo programa no enlaza consigo mismo")
+		}
+	}
+}
+
+// SQLModel / SQLAlchemy sessions name the table of the model they query,
+// also when the statement is built first and run later; a function handed
+// to an executor is followed.
+func TestPythonSessionsAndCallbacks(t *testing.T) {
+	fl := build(t, "api", map[string]string{
+		"models.py": `from sqlmodel import SQLModel, Field
+
+class ItemBase(SQLModel):
+    title: str
+
+class Item(ItemBase, table=True):
+    id: int = Field(primary_key=True)
+
+class Audit(SQLModel, table=True):
+    __tablename__ = "audit_log"
+    id: int = Field(primary_key=True)
+`,
+		"routes.py": `from fastapi import APIRouter
+from sqlmodel import select
+from models import Item, Audit
+
+router = APIRouter()
+
+@router.get("/items/{id}")
+def read_item(session, id: int):
+    return session.get(Item, id)
+
+@router.get("/items")
+def list_items(session, skip: int = 0):
+    statement = (
+        select(Item)
+        .offset(skip)
+    )
+    return session.exec(statement).all()
+
+@router.post("/sync")
+def sync(session, executor):
+    executor.submit(write_audit)
+    return {}
+
+def write_audit():
+    return db_session.exec(select(Audit)).all()
+`,
+	})
+	for trigger, want := range map[string]string{
+		"GET /items/{id}": "get · item",
+		"GET /items":      "exec · item",
+		"POST /sync":      "audit_log",
+	} {
+		if got := strings.Join(steps(flowFor(t, fl, trigger)), "\n"); !strings.Contains(got, want) {
+			t.Errorf("%s: falta %q en:\n%s", trigger, want, got)
+		}
+	}
+}
+
+// repoProtos is repoOf with the services the repo's .proto files declare.
+func repoProtos(t *testing.T, name string, protos detect.ProtoIndex, files map[string]string) (model.RepoResult, map[string][]byte) {
+	t.Helper()
+	r, src := repoOf(t, name, files)
+	d := detect.Run(detect.Input{Repo: name, Facts: r.Facts, Config: r.Config, Sources: src, Protos: protos})
+	r.Entries, r.Outbounds, r.StatusCodes = d.Entries, d.Outbounds, d.StatusCodes
+	return r, src
+}

@@ -295,11 +295,16 @@ var trivialRe = regexp.MustCompile(`(?i)^(log|logf|logger|debug|info|warn|warnin
 // source-generated LoggerMessage methods, say).
 var logClassRe = regexp.MustCompile(`^(Log|Logs|Logger|Logging|LoggerExtensions|Telemetry|Metrics|Diagnostics|Instrumentation)$`)
 
+// trivialName: logging and plumbing, whatever the body does.
+func trivialName(name string, f model.Function) bool {
+	return trivialRe.MatchString(name) || logClassRe.MatchString(f.Class)
+}
+
 // trivialTarget: a trivial name, or an accessor-shaped name (getX, setX,
 // isX) whose body calls nothing. getUser() that calls a repository is a
 // real step, not a getter.
 func trivialTarget(name string, f model.Function, calls int) bool {
-	if trivialRe.MatchString(name) || logClassRe.MatchString(f.Class) {
+	if trivialName(name, f) {
 		return true
 	}
 	return isAccessor(name) && calls == 0

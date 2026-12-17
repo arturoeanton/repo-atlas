@@ -197,13 +197,19 @@ func (d *detector) dbTables(c model.Call, recv string) (tables []string, access,
 		// SQLAlchemy / SQLModel: the models the call names («select(Item)»,
 		// «session.get(User, id)», «delete(Item).where(…)»).
 		var ts []string
-		for _, id := range pyIdentRe.FindAllString(d.callText(c), -1) {
+		text := d.callText(c)
+		// «statement = select(User).where(…)» and then «session.exec(statement)»:
+		// the statement is the one assigned to that variable in the function.
+		for _, v := range pyVarRe.FindAllString(text, -1) {
+			text += " " + d.pyAssigned(c, v)
+		}
+		for _, id := range pyIdentRe.FindAllString(text, -1) {
 			if t, ok := d.db.pyModels[id]; ok && !containsStr(ts, t) {
 				ts = append(ts, t)
 			}
 		}
 		if len(ts) > 0 {
-			return ts, pyAccess(c.Name, d.callText(c)), ""
+			return ts, pyAccess(c.Name, text), ""
 		}
 	}
 	if strings.HasSuffix(c.Path, ".java") && recv != "" {
@@ -230,6 +236,39 @@ var (
 	pyIdentRe     = regexp.MustCompile(`\b[A-Z]\w*\b`)
 	pyWriteStmtRe = regexp.MustCompile(`\b(?:insert|update|delete)\s*\(`)
 )
+
+var pyVarRe = regexp.MustCompile(`\b[a-z_]\w*\b`)
+
+// pyAssigned is the expression assigned to a variable in the function of a
+// call, before the call: the last «name = …» above it, with its
+// continuation lines.
+func (d *detector) pyAssigned(c model.Call, name string) string {
+	f, ok := d.funcs[c.Func]
+	if !ok || f.Start <= 0 {
+		return ""
+	}
+	lines := strings.Split(string(d.in.Sources[c.Path]), "\n")
+	re, ok := d.db.fieldRe["py="+name]
+	if !ok {
+		re = regexp.MustCompile(`^\s*` + regexp.QuoteMeta(name) + `\s*(?::[^=]+)?=[^=]`)
+		d.db.fieldRe["py="+name] = re
+	}
+	for i := min(c.Line-1, len(lines)) - 1; i >= f.Start-1 && i >= 0; i-- {
+		if !re.MatchString(lines[i]) {
+			continue
+		}
+		out, depth := "", 0
+		for j := i; j < len(lines) && j < i+12 && j < c.Line-1; j++ {
+			out += lines[j] + " "
+			depth += strings.Count(lines[j], "(") - strings.Count(lines[j], ")")
+			if depth <= 0 && !strings.HasSuffix(strings.TrimSpace(lines[j]), "\\") {
+				break
+			}
+		}
+		return out
+	}
+	return ""
+}
 
 // pyModelTables reads the ORM models of a Python file and their tables:
 // __tablename__ when the class sets it, else the class name in lower case
