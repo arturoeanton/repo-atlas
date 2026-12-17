@@ -23,6 +23,26 @@ type FetchOptions struct {
 	MaxPRs         int       // detailed PRs per repo
 	DeployWorkflow *regexp.Regexp
 	IncidentLabel  string
+	// Budget bounds the whole read (DefaultBudget when zero): what was not
+	// read by then is left out and said, never waited for.
+	Budget time.Duration
+	// Progress is told after each repo (done of total).
+	Progress func(done, total int)
+}
+
+// DefaultBudget is how long the GitHub API is read for a workspace.
+const DefaultBudget = 2 * time.Minute
+
+// prWorkers is how many pull requests of a repo are detailed at once, and
+// repoWorkers how many repos are read at once.
+const (
+	prWorkers   = 4
+	repoWorkers = 4
+)
+
+// outOfTime is what a repo says when the budget ended before it was read.
+func outOfTime(d time.Duration) string {
+	return fmt.Sprintf("se agotó el tiempo para consultar GitHub (%d s): datos parciales", int(d.Seconds()))
 }
 
 // RepoID identifies a GitHub repo.
@@ -42,15 +62,36 @@ func FetchDelivery(ctx context.Context, c *github.Client, repos []RepoID, o Fetc
 	}
 	raw := DeliveryRaw{FetchedAt: time.Now(), Sources: map[string]string{}, Errors: map[string]string{}, Available: true,
 		Deploys: []Deploy{}, PRs: []PR{}, Incidents: []Incident{}}
+	if o.Budget <= 0 {
+		o.Budget = DefaultBudget
+	}
+	ctx, cancel := context.WithTimeout(ctx, o.Budget)
+	defer cancel()
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, 3)
+	sem := make(chan struct{}, repoWorkers)
+	done := 0
 	for _, r := range repos {
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(r RepoID) {
 			defer wg.Done()
 			defer func() { <-sem }()
+			defer func() {
+				mu.Lock()
+				done++
+				n := done
+				mu.Unlock()
+				if o.Progress != nil {
+					o.Progress(n, len(repos))
+				}
+			}()
+			if ctx.Err() != nil {
+				mu.Lock()
+				raw.Errors[r.Name] = outOfTime(o.Budget)
+				mu.Unlock()
+				return
+			}
 			deps, src, err1 := fetchDeploys(ctx, c, r, o)
 			prs, err2 := fetchPRs(ctx, c, r, o)
 			incs, err3 := fetchIncidents(ctx, c, r, o)
@@ -67,6 +108,9 @@ func FetchDelivery(ctx context.Context, c *github.Client, repos []RepoID, o Fetc
 					raw.Errors[r.Name] = err.Error()
 					break
 				}
+			}
+			if ctx.Err() != nil {
+				raw.Errors[r.Name] = outOfTime(o.Budget)
 			}
 		}(r)
 	}
@@ -154,6 +198,7 @@ func fetchPRs(ctx context.Context, c *github.Client, r RepoID, o FetchOptions) (
 	var out []PR
 	opts := &gh.PullRequestListOptions{State: "all", Sort: "updated", Direction: "desc", ListOptions: gh.ListOptions{PerPage: 100}}
 	detailed := 0
+	var detail []int // indexes of out
 	for page := 0; page < 5; page++ {
 		prs, resp, err := c.PullRequests.List(ctx, r.Owner, r.Name, opts)
 		if err != nil {
@@ -175,21 +220,41 @@ func fetchPRs(ctx context.Context, c *github.Client, r RepoID, o FetchOptions) (
 			if t := p.GetClosedAt().Time; !t.IsZero() {
 				pr.ClosedAt = &t
 			}
+			out = append(out, pr)
 			if pr.MergedAt != nil && detailed < o.MaxPRs {
 				detailed++
-				enrichPR(ctx, c, r, &pr)
+				detail = append(detail, len(out)-1)
 			}
-			out = append(out, pr)
 		}
 		if stop || resp.NextPage == 0 {
 			break
 		}
 		opts.Page = resp.NextPage
 	}
+	// The detail of each merged PR is three calls: several PRs at once, and
+	// none once the time is over.
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, prWorkers)
+	for _, i := range detail {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(pr *PR) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			enrichPR(ctx, c, r, pr)
+		}(&out[i])
+	}
+	wg.Wait()
 	return out, nil
 }
 
 func enrichPR(ctx context.Context, c *github.Client, r RepoID, pr *PR) {
+	if ctx.Err() != nil {
+		return
+	}
 	if full, _, err := c.PullRequests.Get(ctx, r.Owner, r.Name, pr.Number); err == nil {
 		pr.Size = full.GetAdditions() + full.GetDeletions()
 	}
@@ -241,9 +306,14 @@ func FetchCoverage(ctx context.Context, c *github.Client, r RepoID) *float64 {
 	if err != nil {
 		return nil
 	}
+	tried := 0
 	for _, a := range list.Artifacts {
 		if a.GetExpired() || !coverageArtifactRe.MatchString(a.GetName()) || a.GetSizeInBytes() > 20<<20 {
 			continue
+		}
+		// the newest reports only: an old one is not the coverage of today
+		if tried++; tried > maxCoverageArtifacts || ctx.Err() != nil {
+			break
 		}
 		u, _, err := c.Actions.DownloadArtifact(ctx, r.Owner, r.Name, a.GetID(), 3)
 		if err != nil || u == nil {
@@ -264,6 +334,42 @@ func FetchCoverage(ctx context.Context, c *github.Client, r RepoID) *float64 {
 		}
 	}
 	return nil
+}
+
+// maxCoverageArtifacts is how many artifacts of a repo are downloaded
+// looking for its coverage report.
+const maxCoverageArtifacts = 3
+
+// FetchCoverageAll reads the published coverage of each repo, several at
+// once and within the budget; a repo without one is not in the answer.
+func FetchCoverageAll(ctx context.Context, c *github.Client, repos []RepoID, budget time.Duration) map[string]float64 {
+	if budget <= 0 {
+		budget = DefaultBudget / 2
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	out := map[string]float64{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, repoWorkers)
+	for _, r := range repos {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(r RepoID) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if v := FetchCoverage(ctx, c, r); v != nil {
+				mu.Lock()
+				out[r.Name] = *v
+				mu.Unlock()
+			}
+		}(r)
+	}
+	wg.Wait()
+	return out
 }
 
 // ParseCoverageZip finds a coverage report in an artifact zip.
