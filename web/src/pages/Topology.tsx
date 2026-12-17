@@ -12,6 +12,7 @@ import { langColor } from '../lib'
 import { drawEnds, layoutTopology, NODE_H, NODE_W } from './topology/layoutTopology'
 import { EdgeInspector, NodeInspector } from './topology/TopologyInspector'
 import { dataView, hasDataView, isClientEdge } from './topology/dataView'
+import { StoresPanel } from './topology/StoresPanel'
 import { Loading, QueryError } from '../components/Status'
 
 type Selection = { type: 'node' | 'edge'; id: string }
@@ -139,6 +140,7 @@ function TopologyView({ slug, ws, selection, onSelect, mode, onMode }: { slug: s
         {layoutErr && <div className="error-box" style={{ margin: 16 }}>No se pudo calcular el diagrama: {layoutErr}</div>}
         {boxes ? <GraphCanvas nodes={nodes} edges={edges} label="Mapa de nodos y conexiones" onSelectNode={selectNode} onSelectEdge={selectEdge} />
           : !layoutErr && <div className="gv-canvas empty" style={{ height: 540 }}>Calculando diagrama…</div>}
+        {mode === 'datos' && canData && <StoresPanel stores={topo.data?.stores ?? []} onSelect={selectNode} />}
       </section>
       {selEdge
         ? <EdgeInspector edge={selEdge} nodes={byId} slug={slug} ws={ws} flows={flows.data} onBack={() => onSelect({ type: 'node', id: lastNode ?? selEdge.from })} />
