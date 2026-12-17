@@ -348,3 +348,102 @@ func repoProtos(t *testing.T, name string, protos detect.ProtoIndex, files map[s
 	r.Entries, r.Outbounds, r.StatusCodes = d.Entries, d.Outbounds, d.StatusCodes
 	return r, src
 }
+
+// A Next.js API route calls a gateway object exported by a module: the
+// method is the one of the module named like the receiver, also when
+// another module has a function of the same name.
+func TestGatewayObjectOfAModule(t *testing.T) {
+	fl := build(t, "shop", map[string]string{
+		"pages/api/data.ts": `import AdGateway from '../../gateways/rpc/Ad.gateway';
+
+const handler = async ({ method, query }, res) => {
+  const { ads } = await AdGateway.listAds(query.contextKeys);
+  return res.status(200).json(ads);
+};
+
+export default handler;
+`,
+		"gateways/rpc/Ad.gateway.ts": `const AdGateway = () => ({
+  listAds(contextKeys: string[]) {
+    return fetch('http://ads.internal/ads?keys=' + contextKeys);
+  },
+});
+
+export default AdGateway();
+`,
+		"gateways/Api.gateway.ts": `const ApiGateway = () => ({
+  listAds(contextKeys: string[]) {
+    return request({ url: '/api/data', queryParams: { contextKeys } });
+  },
+});
+
+export default ApiGateway();
+`,
+	})
+	got := strings.Join(steps(flowFor(t, fl, "ANY /api/data")), "\n")
+	if !strings.Contains(got, `"listAds()"`) || !strings.Contains(got, "ads.internal") {
+		t.Errorf("la ruta no llega a la pasarela ni a su llamada:\n%s", got)
+	}
+	if strings.Contains(got, "Api.gateway") || strings.Contains(got, "ApiGateway") {
+		t.Errorf("fue a la pasarela equivocada:\n%s", got)
+	}
+}
+
+// «cache.get(id)» on a loading cache runs the loader on a miss: the flow
+// goes on into load() and what it reads.
+func TestJavaLoadingCacheReachesItsLoader(t *testing.T) {
+	fl := build(t, "ledger", map[string]string{
+		"src/main/java/bank/BalanceController.java": `package bank;
+@RestController
+public class BalanceController {
+    private LoadingCache<String, Long> cache;
+    private LoadingCache<String, Deque<Transaction>> history;
+
+    @GetMapping("/balances/{accountId}")
+    public ResponseEntity<?> getBalance(@PathVariable String accountId) {
+        Long balance = cache.get(accountId);
+        return new ResponseEntity<Long>(balance, HttpStatus.OK);
+    }
+}`,
+		"src/main/java/bank/BalanceCache.java": `package bank;
+@Configuration
+public class BalanceCache {
+    @Autowired
+    private TransactionRepository dbRepo;
+
+    @Bean(name = "cache")
+    public LoadingCache<String, Long> initializeCache() {
+        CacheLoader loader = new CacheLoader<String, Long>() {
+            @Override
+            public Long load(String accountId) {
+                return dbRepo.findBalance(accountId);
+            }
+        };
+        return CacheBuilder.newBuilder().build(loader);
+    }
+}`,
+		"src/main/java/bank/HistoryCache.java": `package bank;
+public class HistoryCache {
+    public LoadingCache<String, Deque<Transaction>> init() {
+        return CacheBuilder.newBuilder().build(new CacheLoader<String, Deque<Transaction>>() {
+            @Override
+            public Deque<Transaction> load(String accountId) {
+                return other.findRecent(accountId);
+            }
+        });
+    }
+}`,
+		"src/main/java/bank/TransactionRepository.java": `package bank;
+public interface TransactionRepository extends CrudRepository<Transaction, Long> {
+    @Query("SELECT SUM(amount) FROM transactions WHERE to_acct = ?1")
+    Long findBalance(String account);
+}`,
+	})
+	got := strings.Join(steps(flowFor(t, fl, "GET /balances/{accountId}")), "\n")
+	if !strings.Contains(got, "load() · al faltar en la caché") || !strings.Contains(got, "BalanceCache") {
+		t.Errorf("la lectura de la caché no llega a su loader:\n%s", got)
+	}
+	if strings.Contains(got, "HistoryCache") {
+		t.Errorf("fue al loader de otra caché:\n%s", got)
+	}
+}

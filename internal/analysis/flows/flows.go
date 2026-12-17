@@ -493,6 +493,10 @@ func (b *builder) resolveInternal(repo string, c model.Call, cur model.Function)
 			s += 4
 		case (recv == "" || recv == "this" || recv == "self" || recv == "s" || recv == "h") && f.Class == cur.Class:
 			s += 3
+		case recv != "" && cls == "" && plainName(recv) == plainName(strings.TrimSuffix(path.Base(f.Path), path.Ext(f.Path))):
+			// «AdGateway.listAds()» is the listAds of Ad.gateway.ts, whoever
+			// else has a function of that name.
+			s++
 		}
 		if f.Path == cur.Path {
 			s += 2
@@ -656,6 +660,7 @@ func (b *builder) walk(repo, funcID string, depth int) {
 			// «executor.submit(self.sync)», «items.map(toDTO)», «Thread(target=run)»:
 			// a function of the repo handed to someone who calls it.
 			b.callbacks(repo, c, f, self, depth, ev)
+			b.cacheLoader(repo, c, f, self, depth, ev)
 		}
 		switch {
 		case len(ts) == 1:
@@ -793,6 +798,51 @@ func (b *builder) callbacks(repo string, c model.Call, f model.Function, self st
 		}
 	}
 }
+
+// cacheLoader follows «cache.get(key)» on a loading cache (Guava,
+// Caffeine) into the load() that fills it: the field is declared
+// «LoadingCache<K, V>» and the repo has one CacheLoader<K, V>.
+func (b *builder) cacheLoader(repo string, c model.Call, f model.Function, self string, depth int, ev model.Evidence) {
+	oo := b.ix.oo[repo]
+	if oo == nil || !cacheGets[c.Name] || langFamily(f.Path) != "jvm" {
+		return
+	}
+	recv := strings.TrimPrefix(c.Callee, "this.")
+	i := strings.LastIndex(recv, ".")
+	if i <= 0 || strings.ContainsAny(recv[:i], ".()[]") {
+		return
+	}
+	re := regexp.MustCompile(`LoadingCache<([^;={}()]+)>\s+` + regexp.QuoteMeta(recv[:i]) + `\b`)
+	m := re.FindSubmatch(oo.src[f.Path])
+	if m == nil {
+		return
+	}
+	loader := "CacheLoader<" + noSpace(string(m[1])) + ">"
+	var found []model.Function
+	for _, lf := range b.ix.byName[repo]["load"] {
+		if lf.Name == "load" && !lf.Test && strings.Contains(noSpace(string(oo.src[lf.Path])), loader) {
+			found = append(found, lf)
+		}
+	}
+	if len(found) != 1 || b.visited[found[0].ID] {
+		return
+	}
+	lf := found[0]
+	label := "load() · al faltar en la caché"
+	if to := b.comp(repo, lf); to != self {
+		// Shown even when the loader's own calls are not followed: on a
+		// miss the value comes from there.
+		prev := b.push(Step{From: self, To: to, Label: label, Kind: StepCall, Confidence: model.ConfMedium, Evidence: ev}, true)
+		b.walk(repo, lf.ID, depth+1)
+		b.cur = prev
+	} else {
+		b.walk(repo, lf.ID, depth+1)
+	}
+}
+
+var cacheGets = map[string]bool{"get": true, "getUnchecked": true, "getAll": true, "refresh": true}
+
+func noSpace(s string) string { return strings.Join(strings.Fields(s), "") }
 
 var callbackRe = regexp.MustCompile(`^[A-Za-z_][\w]*(?:\.[A-Za-z_]\w*){0,2}$`)
 

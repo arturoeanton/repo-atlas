@@ -106,6 +106,8 @@ type dbIndex struct {
 	repos    map[string]string // repository type -> entity
 	fieldRe  map[string]*regexp.Regexp
 	pyModels map[string]string // Python ORM model class -> table
+	// repoQueries: repository type -> method -> the text of its @Query.
+	repoQueries map[string]map[string]string
 }
 
 func (d *detector) buildDBIndex() *dbIndex {
@@ -128,6 +130,15 @@ func (d *detector) buildDBIndex() *dbIndex {
 		if strings.HasSuffix(p, ".java") || strings.HasSuffix(p, ".kt") {
 			for _, m := range jpaRepoRe.FindAllStringSubmatch(src, -1) {
 				x.repos[m[1]] = m[2]
+				for _, q := range jpaQueryRe.FindAllStringSubmatch(src, -1) {
+					if x.repoQueries == nil {
+						x.repoQueries = map[string]map[string]string{}
+					}
+					if x.repoQueries[m[1]] == nil {
+						x.repoQueries[m[1]] = map[string]string{}
+					}
+					x.repoQueries[m[1]][q[2]] = joinLiterals(q[1])
+				}
 			}
 		}
 	}
@@ -143,6 +154,50 @@ func (d *detector) buildDBIndex() *dbIndex {
 	}
 	return x
 }
+
+// jpaQueryRe: «@Query("…") [@Modifying] ReturnType method(» in a Spring
+// Data repository.
+var jpaQueryRe = regexp.MustCompile(`@Query\(((?:[^()]|\([^()]*\))*)\)\s*(?:@\w+(?:\([^)]*\))?\s*)*[\w<>\[\],.? ]+?\s+(\w+)\s*\(`)
+
+var jpaWritePrefixRe = regexp.MustCompile(`^(?:save|delete|remove|insert|update|persist|merge|flush)`)
+
+// javaRepoAccess is a call on a field whose declared type is a Spring Data
+// repository of the repo: the tables of the method's @Query (entity names
+// of a JPQL query become their tables), or the repository's entity for a
+// derived query («findByOwner», «save»).
+func (d *detector) javaRepoAccess(c model.Call, recv string) (tables []string, access, sql string, ok bool) {
+	if recv == "" || !isJVMPath(c.Path) {
+		return nil, "", "", false
+	}
+	typ := d.fieldType(c.Path, recv)
+	ent, isRepo := d.db.repos[typ]
+	if !isRepo {
+		return nil, "", "", false
+	}
+	access = "read"
+	if jpaWritePrefixRe.MatchString(c.Name) {
+		access = "write"
+	}
+	if q := d.db.repoQueries[typ][c.Name]; q != "" {
+		r, w := SQLTables(q)
+		if len(w) > 0 {
+			access = "write"
+		}
+		for _, t := range append(w, r...) {
+			t = d.db.entityTable(t) // JPQL names the entity
+			if !containsStr(tables, t) {
+				tables = append(tables, t)
+			}
+		}
+		sql = strings.Join(strings.Fields(q), " ")
+	}
+	if len(tables) == 0 {
+		tables = []string{d.db.entityTable(ent)}
+	}
+	return tables, access, sql, true
+}
+
+func isJVMPath(p string) bool { return strings.HasSuffix(p, ".java") || strings.HasSuffix(p, ".kt") }
 
 func (x *dbIndex) entityTable(entity string) string {
 	if t, ok := x.entities[entity]; ok {

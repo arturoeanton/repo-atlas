@@ -92,24 +92,26 @@ node-express-realworld-example-app AUD-UNIT node-express-realworld-example-app d
 node-express-realworld-example-app AUD-E map[http:20] type monorepo
 node-express-realworld-example-app AUD-FLOWS 20 with>1 step 19
 bank-of-anthos AUD-EDGE repo:bank-of-anthos -> infra:postgres/@bank-of-anthos [sync/SQL/alta]
+bank-of-anthos AUD-C4 c:bank-of-anthos/balancereader -> infra:postgres/@bank-of-anthos [SQL] SQL · TRANSACTIONS
 bank-of-anthos AUD-C4 c:bank-of-anthos/contacts -> infra:postgres/@bank-of-anthos [SQL] SQL
 bank-of-anthos AUD-C4 c:bank-of-anthos/frontend -> c:bank-of-anthos/contacts [HTTP] POST /contacts/{}
 bank-of-anthos AUD-C4 c:bank-of-anthos/frontend -> c:bank-of-anthos/ledgerwriter [HTTP] POST /transactions
 bank-of-anthos AUD-C4 c:bank-of-anthos/frontend -> c:bank-of-anthos/userservice [HTTP] POST /login, POST /users
 bank-of-anthos AUD-C4 c:bank-of-anthos/ledgermonolith -> infra:postgres/@bank-of-anthos [SQL] SQL · TRANSACTIONS
 bank-of-anthos AUD-C4 c:bank-of-anthos/ledgerwriter -> infra:postgres/@bank-of-anthos [SQL] SQL · TRANSACTIONS
+bank-of-anthos AUD-C4 c:bank-of-anthos/transactionhistory -> infra:postgres/@bank-of-anthos [SQL] SQL · TRANSACTIONS
 bank-of-anthos AUD-C4 c:bank-of-anthos/userservice -> infra:postgres/@bank-of-anthos [SQL] SQL
 bank-of-anthos AUD-C4 person:user -> c:bank-of-anthos/frontend [HTTPS] usa
-bank-of-anthos AUD-UNIT balancereader dir="src/ledger/balancereader" service (Spring Boot (pom.xml)) entries=map[http:2] uses=[] ui=false
+bank-of-anthos AUD-UNIT balancereader dir="src/ledger/balancereader" service (Spring Boot (pom.xml)) entries=map[http:2] uses=[postgres] ui=false
 bank-of-anthos AUD-UNIT contacts dir="src/accounts/contacts" service (Dockerfile + pyproject.toml) entries=map[http:4] uses=[postgres] ui=false
 bank-of-anthos AUD-UNIT frontend dir="src/frontend" service (Dockerfile + pyproject.toml) entries=map[http:11] uses=[] ui=true
 bank-of-anthos AUD-UNIT ledgermonolith dir="src/ledgermonolith" app (Spring Boot (pom.xml)) entries=map[] uses=[postgres] ui=false
 bank-of-anthos AUD-UNIT ledgerwriter dir="src/ledger/ledgerwriter" service (Spring Boot (pom.xml)) entries=map[http:1] uses=[postgres] ui=false
 bank-of-anthos AUD-UNIT loadgenerator dir="src/loadgenerator" app (Dockerfile + pyproject.toml) entries=map[] uses=[] ui=false
-bank-of-anthos AUD-UNIT transactionhistory dir="src/ledger/transactionhistory" service (Spring Boot (pom.xml)) entries=map[http:1] uses=[] ui=false
+bank-of-anthos AUD-UNIT transactionhistory dir="src/ledger/transactionhistory" service (Spring Boot (pom.xml)) entries=map[http:1] uses=[postgres] ui=false
 bank-of-anthos AUD-UNIT userservice dir="src/accounts/userservice" service (Dockerfile + pyproject.toml) entries=map[http:3] uses=[postgres] ui=false
 bank-of-anthos AUD-E map[http:22] type monorepo
-bank-of-anthos AUD-FLOWS 22 with>1 step 12
+bank-of-anthos AUD-FLOWS 22 with>1 step 14
 opentelemetry-demo AUD-EDGE infra:kafka -> repo:opentelemetry-demo [async/Kafka/alta]
 opentelemetry-demo AUD-EDGE repo:opentelemetry-demo -> infra:kafka [async/Kafka/alta]
 opentelemetry-demo AUD-EDGE repo:opentelemetry-demo -> infra:postgres/@opentelemetry-demo [sync/SQL/alta]
@@ -130,6 +132,7 @@ opentelemetry-demo AUD-C4 c:opentelemetry-demo/frontend -> c:opentelemetry-demo/
 opentelemetry-demo AUD-C4 c:opentelemetry-demo/frontend -> c:opentelemetry-demo/recommendation [gRPC] RecommendationService.ListRecommendations
 opentelemetry-demo AUD-C4 c:opentelemetry-demo/frontend -> c:opentelemetry-demo/shipping [HTTP] POST /get-quote
 opentelemetry-demo AUD-C4 c:opentelemetry-demo/product-catalog -> infra:postgres/@opentelemetry-demo [SQL] SQL · products
+opentelemetry-demo AUD-C4 c:opentelemetry-demo/recommendation -> c:opentelemetry-demo/product-catalog [gRPC] ProductCatalogService.ListProducts
 opentelemetry-demo AUD-C4 person:user -> c:opentelemetry-demo/frontend [HTTPS] usa
 opentelemetry-demo AUD-C4 person:user -> c:opentelemetry-demo/react-native-app [HTTPS] usa
 opentelemetry-demo AUD-UNIT Accounting dir="src/accounting" worker (ejecutable de .NET) entries=map[consumer:1] uses=[kafka postgres] ui=false
@@ -154,4 +157,4 @@ opentelemetry-demo AUD-UNIT recommendation dir="src/recommendation" service (Doc
 opentelemetry-demo AUD-UNIT shipping dir="src/shipping" app (Dockerfile + Cargo.toml) entries=map[] uses=[] ui=false
 opentelemetry-demo AUD-UNIT telemetry-docs dir="src/telemetry-docs" app (Dockerfile + requirements.txt) entries=map[] uses=[] ui=false
 opentelemetry-demo AUD-E map[consumer:1 grpc:10 http:9 job:1] type service
-opentelemetry-demo AUD-FLOWS 21 with>1 step 17
+opentelemetry-demo AUD-FLOWS 21 with>1 step 19
