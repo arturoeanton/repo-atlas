@@ -1,5 +1,5 @@
 // Small presentational pieces shared by the Secuencia and Estados screens (mock/Sequence.dc.html, mock/State.dc.html).
-import type { CSSProperties, ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Severity } from '../../api/types'
 
 export const sideLabel: CSSProperties = { fontSize: 12, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-2)' }
@@ -25,10 +25,46 @@ export function DiagramCard({ label, title, caption, legend, toolbar, children }
         {legend && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16 }}>{legend}</div>}
       </div>
       {toolbar}
-      <div style={{ overflowX: 'auto', backgroundImage: 'radial-gradient(#E6E9EE 1px, transparent 1px)', backgroundSize: '16px 16px' }}>
+      <ScrollArea>{children}</ScrollArea>
+    </section>
+  )
+}
+
+// A diagram wider than its card scrolls sideways. The scroll bar is often
+// hidden, so each edge that has more beyond it is shaded and says so:
+// a diagram that opens cut off must not look complete.
+function ScrollArea({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [more, setMore] = useState({ left: false, right: false })
+  useEffect(() => {
+    const box = ref.current
+    if (!box) return
+    const check = () => {
+      const left = box.scrollLeft > 4
+      const right = box.scrollLeft + box.clientWidth < box.scrollWidth - 4
+      setMore((m) => (m.left === left && m.right === right ? m : { left, right }))
+    }
+    check()
+    box.addEventListener('scroll', check, { passive: true })
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(check)
+    ro?.observe(box)
+    if (box.firstElementChild) ro?.observe(box.firstElementChild)
+    return () => { box.removeEventListener('scroll', check); ro?.disconnect() }
+  }, [children])
+  const edge = (side: 'left' | 'right'): CSSProperties => ({
+    position: 'absolute', top: 0, bottom: 0, [side]: 0, width: 56, pointerEvents: 'none',
+    background: `linear-gradient(to ${side}, rgba(255,255,255,0), var(--surface))`,
+    display: 'flex', alignItems: 'flex-end', justifyContent: side === 'right' ? 'flex-end' : 'flex-start', padding: 8,
+  })
+  const tag: CSSProperties = { fontSize: 11, color: 'var(--text-2)', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 999, padding: '2px 8px', whiteSpace: 'nowrap' }
+  return (
+    <div style={{ position: 'relative' }}>
+      <div ref={ref} style={{ overflowX: 'auto', backgroundImage: 'radial-gradient(#E6E9EE 1px, transparent 1px)', backgroundSize: '16px 16px' }}>
         {children}
       </div>
-    </section>
+      {more.left && <div aria-hidden="true" style={edge('left')}><span style={tag}>← sigue</span></div>}
+      {more.right && <div aria-hidden="true" data-more="right" style={edge('right')}><span style={tag}>sigue →</span></div>}
+    </div>
   )
 }
 
