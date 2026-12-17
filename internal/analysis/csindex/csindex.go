@@ -46,6 +46,14 @@ type Call struct {
 	// Usings are the file's imported namespaces that are neither the repo's
 	// nor System.*: where an external type can come from.
 	Usings []string `json:"usings,omitempty"`
+	// Elem is the repo entity a query is over («Order» in
+	// «_context.Orders.Where(…).ToListAsync()»), and ElemVia the type that
+	// says so (DbSet, IQueryable…).
+	Elem    string `json:"elem,omitempty"`
+	ElemVia string `json:"elem_via,omitempty"`
+	// Arg0 is the type of the first argument when the repo declares it:
+	// the message of «mediator.Send(command)».
+	Arg0 string `json:"arg0,omitempty"`
 }
 
 // Type is a type declared in the repo.
@@ -56,6 +64,9 @@ type Type struct {
 	Path  string   `json:"path"`
 	Line  int      `json:"line"`
 	Bases []string `json:"bases"`
+	// Generic are the type's generic bases and interfaces with their
+	// arguments: «IRequestHandler<CancelOrderCommand,Boolean>».
+	Generic []string `json:"generic,omitempty"`
 }
 
 type document struct {

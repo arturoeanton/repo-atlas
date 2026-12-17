@@ -112,8 +112,9 @@ type index struct {
 	src      map[string]map[string][]byte
 	gotypes  map[string]*gotypes.Index
 	oo       map[string]*ooTypes
-	lines    map[string][]string // repo|path -> source lines (snippets)
-	consumer map[string]bool     // repo|component keys that handle a consumer entry (broker evidence)
+	lines    map[string][]string                  // repo|path -> source lines (snippets)
+	consumer map[string]bool                      // repo|component keys that handle a consumer entry (broker evidence)
+	disp     map[string]map[string]model.Dispatch // repo -> func|line -> message handed to a dispatcher
 }
 
 func buildIndex(repos []model.RepoResult, topo graph.Topology) *index {
@@ -148,6 +149,15 @@ func buildIndex(repos []model.RepoResult, topo graph.Topology) *index {
 			if c.Func != "" {
 				ix.calls[name][c.Func] = append(ix.calls[name][c.Func], c)
 			}
+		}
+		for _, dp := range r.Dispatches {
+			if ix.disp == nil {
+				ix.disp = map[string]map[string]model.Dispatch{}
+			}
+			if ix.disp[name] == nil {
+				ix.disp[name] = map[string]model.Dispatch{}
+			}
+			ix.disp[name][fmt.Sprintf("%s|%d", dp.FromFunc, dp.Line)] = dp
 		}
 		for _, o := range r.Outbounds {
 			k := fmt.Sprintf("%s|%d", o.FromFunc, o.Evidence.Line)
@@ -614,8 +624,26 @@ func (b *builder) walk(repo, funcID string, depth int) {
 		if depth >= MaxDepth {
 			continue
 		}
-		ts := b.resolveCall(repo, c, f)
 		ev := model.Evidence{Repo: repo, Path: c.Path, Line: c.Line}
+		if dp, ok := b.ix.disp[repo][fmt.Sprintf("%s|%d", funcID, c.Line)]; ok {
+			// A message handed to a mediator: its type selects the handler.
+			if seenLine[c.Line] {
+				continue
+			}
+			seenLine[c.Line] = true
+			for _, id := range dp.To {
+				h, ok := b.ix.funcs[repo][id]
+				if !ok || b.visited[id] {
+					continue
+				}
+				to := b.comp(repo, h)
+				prev := b.push(Step{From: self, To: to, Label: callLabel(h) + " · " + shortType(dp.Message), Kind: StepCall, Confidence: dp.Confidence, Evidence: ev}, true)
+				b.walk(repo, id, depth+1)
+				b.cur = prev
+			}
+			continue
+		}
+		ts := b.resolveCall(repo, c, f)
 		switch {
 		case len(ts) == 1:
 			t := ts[0]
@@ -654,6 +682,14 @@ func (b *builder) walk(repo, funcID string, depth int) {
 			b.cur = outer
 		}
 	}
+}
+
+// shortType drops the type arguments of a message: «IdentifiedCommand<…>».
+func shortType(t string) string {
+	if i := strings.IndexByte(t, '<'); i > 0 {
+		return t[:i] + "<…>"
+	}
+	return t
 }
 
 // external records a call to an HTTP API outside the workspace.

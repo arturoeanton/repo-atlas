@@ -140,6 +140,17 @@ func TestRevokedRepoHiddenInEveryView(t *testing.T) {
 			}
 		}
 	}
+	// The C4 model is built from the same restricted view: the revoked repo
+	// is not a container, a component nor a relation in any of its forms.
+	for _, q := range []string{"format=structurizr", "format=mermaid&level=context", "format=mermaid&level=containers", "format=svg&level=containers"} {
+		code, out := tn.c.do("GET", "/api/export/c4?workspace="+tn.ws+"&"+q, "")
+		if code != 200 || strings.Contains(string(out), "api-gateway") {
+			t.Errorf("C4 %s después de revocar: %d, nombra el repo revocado: %v", q, code, strings.Contains(string(out), "api-gateway"))
+		}
+	}
+	if code, out := tn.c.do("GET", ws+"/c4", ""); code != 200 || strings.Contains(string(out), "api-gateway") || !strings.Contains(string(out), "invoices-core") {
+		t.Errorf("C4 después de revocar: %d %.200s", code, out)
+	}
 	// The other repos are still there.
 	if code, out := tn.c.do("GET", ws+"/topology", ""); code != 200 || !strings.Contains(string(out), "repo:invoices-core") {
 		t.Errorf("topología sin los repos visibles: %d %.200s", code, out)

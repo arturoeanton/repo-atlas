@@ -41,6 +41,7 @@ type Result struct {
 	StatusCodes map[string][]int
 	DBVia       []model.Outbound
 	Clients     []model.ExternalClient
+	Dispatches  []model.Dispatch
 }
 
 type detector struct {
@@ -162,6 +163,7 @@ func Run(in Input) Result {
 	d.csEvents()
 	d.nextRoutes()
 	d.csRegistrations()
+	d.csDispatches()
 	d.jsClients()
 	d.outbounds()
 	d.csClientHosts()
@@ -1207,6 +1209,13 @@ func (d *detector) outbounds() {
 		// its name. «_repo.QueryAsync(…)» on a client from a package is a
 		// call to that client; on an NpgsqlConnection (Dapper) or a
 		// DbContext it is the database.
+		// Entity Framework: the query is over an entity of the repo, whatever
+		// the variable that holds it is called.
+		if strings.HasSuffix(c.Path, ".cs") && d.in.CS != nil && efOps[c.Name] != "" {
+			if ci, ok := d.in.CS.Lookup(c.Path, c.Line, c.Name); ok && d.efAccess(c, ci, repoDB, ev) {
+				continue
+			}
+		}
 		if strings.HasSuffix(c.Path, ".cs") && d.in.CS != nil && (dbWriteNames[c.Name] || dbReadNames[c.Name]) {
 			if ci, ok := d.in.CS.Lookup(c.Path, c.Line, c.Name); ok {
 				switch v, typ := csClassify(ci); v {

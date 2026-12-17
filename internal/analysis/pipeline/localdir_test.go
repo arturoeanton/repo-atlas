@@ -130,6 +130,34 @@ func TestLocalDir(t *testing.T) {
 	if os.Getenv("RA_FLOWS") == "" {
 		return
 	}
+	// RA_FLOWS=short: for each flow that stops at its handler, the handler's
+	// calls and outbounds (why nothing was followed).
+	if os.Getenv("RA_FLOWS") == "short" {
+		for _, f := range ws.Flows {
+			if len(f.Steps) > 1 {
+				continue
+			}
+			for _, r := range ws.Repos {
+				for _, e := range r.Entries {
+					if e.ID != f.EntryID {
+						continue
+					}
+					fmt.Printf("SHORT %s %s %s handler=%q func=%q @ %s:%d\n", e.Kind, f.Method, f.Route, e.Handler, e.HandlerFunc, e.Evidence.Path, e.Evidence.Line)
+					for _, c := range r.Facts.Calls {
+						if e.HandlerFunc != "" && c.Func == e.HandlerFunc {
+							fmt.Printf("      call %s @%d\n", c.Callee, c.Line)
+						}
+					}
+					for _, o := range r.Outbounds {
+						if e.HandlerFunc != "" && o.FromFunc == e.HandlerFunc {
+							fmt.Printf("      out %s %s %s %s%s %v\n", o.Kind, o.Method, o.Host, o.Route, o.DB, o.Tables)
+						}
+					}
+				}
+			}
+		}
+		return
+	}
 	for _, f := range ws.Flows {
 		fmt.Println("F", f.Method, f.Route, f.Handler, f.Confidence)
 		layer := map[string]string{}
