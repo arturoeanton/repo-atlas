@@ -338,7 +338,10 @@ func (s *Server) createAnalysis(c fiber.Ctx) error {
 			allDemo = allDemo && r.IsDemo
 			owners[r.Owner] = true
 		}
-		if allDemo {
+		// The shared demo workspace holds the demo organization's repos and
+		// nothing else: other demo-visible repos (local fixtures) analyzed
+		// together get a workspace of their own, like any selection.
+		if allDemo && len(owners) == 1 && owners["acme"] {
 			ws, err = s.Store.UpsertWorkspace(ctx, db.UpsertWorkspaceParams{Slug: "acme", Name: "acme", IsDemo: true})
 			// The upsert returns whatever row holds the slug: if a user owns an
 			// "acme" workspace, demo repos must not be pushed into it.

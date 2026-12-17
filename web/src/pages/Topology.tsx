@@ -71,7 +71,7 @@ function TopologyView({ slug, ws, selection, onSelect, mode, onMode }: { slug: s
       const b = boxes.get(n.id) ?? { x: 0, y: 0, w: NODE_W, h: NODE_H }
       const role = roleOf(n.id)
       const d: CardData = {
-        label: n.label, subtitle: n.subtitle, color: n.kind === 'infra' ? '#98A2B3' : langColor(n.lang), infra: n.kind === 'infra',
+        label: n.label, subtitle: n.subtitle, color: n.kind === 'infra' ? '#98A2B3' : n.kind === 'external' ? '#D97706' : langColor(n.lang), infra: n.kind !== 'repo',
         selected: n.id === selNodeId, role, dimmed: hasHL && !role, w: NODE_W, h: NODE_H,
       }
       return { id: n.id, type: 'card', position: { x: b.x, y: b.y }, data: d, width: NODE_W, height: NODE_H, ariaLabel: `${n.label}${n.subtitle ? `, ${n.subtitle}` : ''}${n.findings?.length ? `, ${n.findings.length} hallazgos` : ''}` }

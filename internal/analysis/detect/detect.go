@@ -12,6 +12,7 @@ import (
 	"github.com/arturoeanton/repo-atlas/internal/analysis/csindex"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/gotypes"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/model"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/sdk"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/symbols"
 )
 
@@ -858,11 +859,15 @@ var (
 func IsDBWrite(name string) bool { return dbWriteNames[name] }
 
 func (d *detector) dbKind() string {
+	// The engine the code opens: pgxpool.New, sql.Open("mysql", …).
+	if ks := d.goOpenedEngines(); len(ks) == 1 {
+		return ks[0]
+	}
 	// Drivers the code actually imports win over manifests and compose files.
 	seen := map[string]bool{}
 	var kinds []string
 	for _, im := range d.in.Facts.Imports {
-		if k := DriverKind(im.Module); k != "" && k != "redis" && !seen[k] && !symbols.IsTestPath(im.Path) {
+		if k := DriverKind(im.Module); k != "" && !sideStore(k) && !seen[k] && !symbols.IsTestPath(im.Path) {
 			seen[k] = true
 			kinds = append(kinds, k)
 		}
@@ -894,7 +899,7 @@ func (d *detector) outbounds() {
 	repoDB := d.dbKind()
 	fileDB := map[string]string{}
 	for _, im := range d.in.Facts.Imports {
-		if k := DriverKind(im.Module); k != "" && k != "redis" {
+		if k := DriverKind(im.Module); k != "" && !sideStore(k) {
 			if prev, ok := fileDB[im.Path]; ok && prev != k {
 				k = "" // several drivers in one file: fall back to the repo's
 			}
@@ -931,6 +936,17 @@ func (d *detector) outbounds() {
 			d.clients[m[1]] = ev
 			d.addOut(model.Outbound{Kind: model.OutGRPC, Service: m[1], FromFunc: c.Func, Resolved: true, Evidence: ev})
 			continue
+		}
+		// Go: a value of a catalogued SDK (S3, Redis, MongoDB, Stripe…),
+		// by the type the code declares.
+		handled, lib := d.goSDKOut(c, recv, ev)
+		if handled {
+			continue
+		}
+		if !handled && lib.Cat == "" {
+			if handled, lib = d.csSDKOut(c, recv, ev); handled {
+				continue
+			}
 		}
 		// HTTP clients
 		if o, ok := d.httpCall(c, recv); ok {
@@ -1012,11 +1028,19 @@ func (d *detector) outbounds() {
 			}
 			continue
 		}
+		// Go: the receiver is a value of a SQL library (database/sql, pgx,
+		// sqlx, GORM), whatever its name.
+		if lib.Cat == sdk.CatSQL && (dbWriteNames[c.Name] || dbReadNames[c.Name]) {
+			byName = true
+		}
 		if byName || strings.HasPrefix(c.Callee, "prisma.") || strings.HasPrefix(c.Callee, "jdbcTemplate.") {
 			tables, access, sql := d.dbTables(c, recv)
 			dbk := repoDB
 			if k := fileDB[c.Path]; k != "" {
 				dbk = k
+			}
+			if lib.Cat == sdk.CatSQL && lib.Kind != "" {
+				dbk = lib.Kind // pgx is PostgreSQL
 			}
 			d.addOut(model.Outbound{Kind: model.OutDB, DB: dbk, Method: c.Name, Tables: tables, Access: access, SQL: sql, FromFunc: c.Func, Resolved: dbk != "db", Evidence: ev})
 		}
@@ -1140,6 +1164,14 @@ func (d *detector) httpCall(c model.Call, recv string) (model.Outbound, bool) {
 		u = "/" + u
 	}
 	host, path, base := SplitURL(u)
+	if host == "" && strings.HasSuffix(c.Path, ".go") {
+		// The base of the URL is a field, a constant or a helper: the
+		// value the code assigns to it.
+		if full, found := d.goURL(c, *urlArg); found {
+			u, ok = full, true
+			host, path, base = SplitURL(u)
+		}
+	}
 	if host == "" && path == "" && base == "" || jq && host == "" && strings.Trim(path, "/") == "" {
 		return model.Outbound{}, false // jQuery $.get(url): nothing of the URL is known
 	}

@@ -275,6 +275,10 @@ type Outbound struct {
 	FromFunc string   `json:"from_func,omitempty"`
 	Resolved bool     `json:"resolved"`
 	Via      string   `json:"via,omitempty"` // DBVia: the wrapper method that receives the SQL
+	// System is the third-party system an http outbound reaches through its
+	// SDK (stripe, twilio, smtp…), and Op the SDK operation called.
+	System   string   `json:"system,omitempty"`
+	Op       string   `json:"op,omitempty"`
 	Evidence Evidence `json:"evidence"`
 }
 

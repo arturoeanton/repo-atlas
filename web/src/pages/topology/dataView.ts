@@ -3,7 +3,7 @@ import type { GraphEdge, Topology } from '../../api/types'
 /** An edge from a repo to the service its package client calls (declared, or read from the code). */
 export const isClientEdge = (e: GraphEdge) => e.protocol === 'cliente'
 
-const dbEdgesOf = (t: Topology, repo: string) => t.edges.filter((x) => x.from === repo && x.protocol === 'SQL')
+const dbEdgesOf = (t: Topology, repo: string) => t.edges.filter((x) => x.from === repo && x.kind === 'sync' && x.to.startsWith('infra:'))
 
 /** Whether the «Datos» view differs from «Red»: some client reaches a service that has a database. */
 export function hasDataView(t: Topology): boolean {

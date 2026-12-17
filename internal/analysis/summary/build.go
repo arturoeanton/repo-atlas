@@ -12,6 +12,7 @@ import (
 	"github.com/arturoeanton/repo-atlas/internal/analysis/datamodel"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/importance"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/model"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/sdk"
 	"github.com/arturoeanton/repo-atlas/internal/graph"
 )
 
@@ -882,7 +883,7 @@ func (b *builder) depends(fw []Fact) []Dep {
 			}
 		}
 		if e.Path != "" {
-			add(Dep{Kind: storeKind(db.Kind), Name: label(db.Kind), Target: db.ID, Evidence: b.ev(e.Path, e.Line)})
+			add(Dep{Kind: storeKind(db.Kind), Name: label(db.Kind), Target: storeTarget(r, db.Kind), Evidence: b.ev(e.Path, e.Line)})
 		}
 	}
 	// Direct drivers declared in manifests.
@@ -890,7 +891,7 @@ func (b *builder) depends(fw []Fact) []Dep {
 		n := strings.ToLower(d.Name)
 		for _, s := range storeDeps {
 			if s.match(n) {
-				add(Dep{Kind: s.cat, Name: s.label, Target: "infra:" + s.kind, Evidence: b.ev(d.Evidence.Path, d.Evidence.Line)})
+				add(Dep{Kind: s.cat, Name: s.label, Target: storeTarget(r, s.kind), Evidence: b.ev(d.Evidence.Path, d.Evidence.Line)})
 				break
 			}
 		}
@@ -903,7 +904,7 @@ func (b *builder) depends(fw []Fact) []Dep {
 		s := b.src(p)
 		for _, m := range uriRe.FindAllStringSubmatchIndex(s, -1) {
 			kind := uriKind(strings.ToLower(s[m[2]:m[3]]))
-			add(Dep{Kind: storeKind(kind), Name: label(kind), Target: "infra:" + kind, Evidence: b.ev(p, lineAt(s, m[0]))})
+			add(Dep{Kind: storeKind(kind), Name: label(kind), Target: storeTarget(r, kind), Evidence: b.ev(p, lineAt(s, m[0]))})
 		}
 	}
 	// Outbounds: databases, brokers.
@@ -911,7 +912,7 @@ func (b *builder) depends(fw []Fact) []Dep {
 		switch o.Kind {
 		case model.OutDB:
 			if o.DB != "" && o.DB != "db" {
-				add(Dep{Kind: storeKind(o.DB), Name: label(o.DB), Target: "infra:" + o.DB, Evidence: b.ev(o.Evidence.Path, o.Evidence.Line)})
+				add(Dep{Kind: storeKind(o.DB), Name: label(o.DB), Target: storeTarget(r, o.DB), Evidence: b.ev(o.Evidence.Path, o.Evidence.Line)})
 			}
 		case model.OutProduce:
 			if o.Broker != "" {
@@ -927,7 +928,7 @@ func (b *builder) depends(fw []Fact) []Dep {
 	// Infra declared in compose/k8s/config.
 	for _, i := range r.Config.Infra {
 		if i.Evidence.Path != "" {
-			add(Dep{Kind: storeKind(i.Kind), Name: label(i.Kind), Target: "infra:" + i.Kind, Evidence: b.ev(i.Evidence.Path, i.Evidence.Line)})
+			add(Dep{Kind: storeKind(i.Kind), Name: label(i.Kind), Target: storeTarget(r, i.Kind), Evidence: b.ev(i.Evidence.Path, i.Evidence.Line)})
 		}
 	}
 	// Other repos of the workspace (topology edges).
@@ -970,14 +971,14 @@ func (b *builder) depends(fw []Fact) []Dep {
 	_ = fw
 	specific := false
 	for _, d := range out {
-		if d.Kind == "db" && d.Target != "infra:db" {
+		if d.Kind == "db" && graph.InfraKind(d.Target) != "db" {
 			specific = true
 		}
 	}
 	if specific {
 		var keep []Dep
 		for _, d := range out {
-			if d.Target != "infra:db" {
+			if graph.InfraKind(d.Target) != "db" {
 				keep = append(keep, d)
 			}
 		}
@@ -1299,4 +1300,13 @@ func ensure(c *Card) {
 			x.Resources[i].Methods = []string{}
 		}
 	}
+}
+
+// storeTarget is the topology node of a repo's store of that kind: its own
+// node for a database, a cache or a bucket; the shared one for a broker.
+func storeTarget(r model.RepoResult, kind string) string {
+	if sdk.CatOf(kind) == sdk.CatQueue {
+		return graph.InfraNodeID(kind)
+	}
+	return graph.StoreNodeID(r, kind)
 }

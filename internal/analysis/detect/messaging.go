@@ -115,6 +115,13 @@ func (d *detector) messagingOut(c model.Call, recv string, ev model.Evidence) bo
 			d.addOut(model.Outbound{Kind: model.OutProduce, Topic: t, Broker: broker, FromFunc: c.Func, Resolved: true, Evidence: ev})
 			n++
 		}
+		if n == 0 && broker != "" {
+			// The call publishes, but the topic's name comes from
+			// configuration or a variable: the edge to the broker is still a
+			// fact of the code. Topic "" = not named in the code.
+			d.addOut(model.Outbound{Kind: model.OutProduce, Broker: broker, FromFunc: c.Func, Evidence: ev})
+			return true
+		}
 		return n > 0
 	}
 	first := func() string {

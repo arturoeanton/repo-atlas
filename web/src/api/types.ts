@@ -33,7 +33,7 @@ export interface WorkspaceInfo {
 export interface WorkspaceSummary { slug: string; name: string; demo: boolean; repos: number; analysis?: Analysis }
 
 export interface GraphNode {
-  id: string; kind: 'repo' | 'infra'; label: string; repo?: string; repo_id?: number; lang?: string; runtime?: string; subtitle: string
+  id: string; kind: 'repo' | 'infra' | 'external'; label: string; repo?: string; repo_id?: number; lang?: string; runtime?: string; subtitle: string
   repo_kind?: string; owners?: string[]; inputs: string[]; outputs: string[]; topics?: string[]; evidence: Evidence[]; findings: Finding[]
 }
 export interface GraphEdge {

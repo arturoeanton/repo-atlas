@@ -13,6 +13,8 @@
 .gv-link-btn:hover { color: var(--accent-hover); text-decoration: underline; }
 
 .gv-canvas { position: relative; height: 540px; background-color: var(--surface); }
+/* The app is light: the canvas must not follow the OS dark mode on its own. */
+.gv-canvas .react-flow { color-scheme: light; }
 .gv-canvas .react-flow__node { cursor: pointer; }
 .gv-canvas .react-flow__node:focus-visible { outline: none; }
 .gv-canvas .react-flow__node:focus-visible .gv-node { outline: 2px solid var(--accent); outline-offset: 3px; }
