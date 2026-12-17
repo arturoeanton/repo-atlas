@@ -26,6 +26,10 @@ if [ "$mode" != "--audit" ]; then
     step csindex
     (cd tools/csindex && DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet publish -c Release -o ../../bin/csindex --nologo -v quiet >"$C/csindex.out" 2>&1) || { tail -8 "$C/csindex.out"; fail=1; }
   fi
+  if command -v node >/dev/null 2>&1; then
+    step tsindex
+    (cd tools/tsindex && npm ci --omit=dev --no-audit --no-fund --ignore-scripts >"$C/tsindex.out" 2>&1) || { tail -8 "$C/tsindex.out"; fail=1; }
+  fi
   step vet; go vet ./... || fail=1
   step gotest; go test ./... >"$C/gotest.out" 2>&1 || { grep -v "^ok\|no test files" "$C/gotest.out" | head -60; fail=1; }
   if [ -z "${GATE_SKIP_LINT:-}" ]; then

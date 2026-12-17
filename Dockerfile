@@ -14,6 +14,13 @@ WORKDIR /src
 COPY tools/csindex ./
 RUN DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet publish -c Release -o /out/csindex --nologo
 
+# The TypeScript analyzer: the compiler reads source, never builds or runs it.
+FROM node:24-bookworm-slim AS tsindex
+WORKDIR /src
+COPY tools/tsindex/package.json tools/tsindex/package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund --ignore-scripts
+COPY tools/tsindex/index.mjs ./
+
 # .NET runtime + ASP.NET Core shared framework: what csindex runs on and the
 # reference assemblies it binds the analyzed code against.
 FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS dotnet
@@ -33,6 +40,9 @@ COPY --from=build /out/api /usr/local/bin/api
 COPY --from=build /out/worker /usr/local/bin/worker
 COPY --from=dotnet /usr/share/dotnet /usr/share/dotnet
 COPY --from=csindex /out/csindex /usr/local/lib/repoatlas/csindex
+COPY --from=tsindex /usr/local/bin/node /usr/local/bin/node
+COPY --from=tsindex /src /usr/local/lib/repoatlas/tsindex
+ENV TSINDEX_BIN=/usr/local/lib/repoatlas/tsindex/index.mjs TSINDEX_NODE=/usr/local/bin/node
 ENV DOTNET_ROOT=/usr/share/dotnet CSINDEX_BIN=/usr/local/lib/repoatlas/csindex/repoatlas-csindex \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 COPY testdata/repos ./testdata/repos

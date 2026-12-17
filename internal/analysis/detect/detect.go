@@ -42,6 +42,7 @@ type Result struct {
 	Exits       map[string][]model.Exit
 	DBVia       []model.Outbound
 	Clients     []model.ExternalClient
+	ClientCalls []model.ClientCall
 	Dispatches  []model.Dispatch
 }
 
@@ -198,6 +199,18 @@ func Run(in Input) Result {
 		return a.ID < b.ID
 	})
 	d.out.Clients = d.cs.result(d.in.Config.Dependencies)
+	// Only the calls of the types that are clients (a DTO's Add() is not).
+	isClient := map[string]bool{}
+	for _, c := range d.out.Clients {
+		isClient[c.Type] = true
+	}
+	kept := d.out.ClientCalls[:0]
+	for _, cc := range d.out.ClientCalls {
+		if isClient[cc.Type] {
+			kept = append(kept, cc)
+		}
+	}
+	d.out.ClientCalls = kept
 	return d.out
 }
 
@@ -1293,6 +1306,7 @@ func (d *detector) outbounds() {
 					continue
 				case csExternal:
 					d.cs.add(typ, ci, ev)
+					d.out.ClientCalls = append(d.out.ClientCalls, model.ClientCall{Type: typ, Method: c.Name, FromFunc: c.Func, Evidence: ev})
 					continue
 				case csRuntime:
 					continue

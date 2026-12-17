@@ -141,3 +141,24 @@ test('un diagrama más ancho que su tarjeta avisa que sigue', async ({ page }) =
   await expect(more).toHaveCount(0)
   await expect(page.getByText('← sigue')).toBeVisible()
 })
+
+// The same flow is read service by service (the architect), class by class
+// or method by method (the engineer); the level chosen stays for the next.
+test('la secuencia se lee por servicios, clases o métodos', async ({ page }) => {
+  await analyzedDemo(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/w/acme/sequence')
+  const diagram = page.locator('svg[role="img"][aria-label^="Diagrama de secuencia"]')
+  await expect(diagram).toBeVisible()
+  const level = (name: string) => page.getByRole('group', { name: 'Nivel' }).getByRole('button', { name, exact: true })
+  // A flow that crosses repos opens service by service.
+  await expect(level('Servicios')).toHaveAttribute('aria-pressed', 'true')
+  await expect(diagram).toHaveAttribute('aria-label', /entre web-portal, api-gateway, invoices-core/)
+  await level('Clases').click()
+  await expect(diagram).toHaveAttribute('aria-label', /InvoiceGrpcService, InvoiceService/)
+  await level('Métodos').click()
+  await expect(diagram).toHaveAttribute('aria-label', /CreateInvoice\(\).*issue\(\)/)
+  await page.reload()
+  await expect(level('Métodos')).toHaveAttribute('aria-pressed', 'true')
+  await page.evaluate(() => localStorage.removeItem('repoatlas.sequence.level'))
+})
