@@ -79,6 +79,7 @@ func Parse(repo string, inv model.Inventory, src map[string][]byte) model.Config
 	}
 	sort.Strings(c.ServiceNames)
 	c.Infra = detectInfra(repo, c.Env, c.EnvSource, src, inv)
+	c.Services = Services(repo, inv, src, c.Env)
 	c.Dependencies, c.ModuleName = parseDependencies(repo, src, inv)
 	c.Used = usedSections(c, src)
 	for k, ev := range c.Used {

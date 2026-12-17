@@ -14,6 +14,7 @@ import (
 
 // Resolver resolves identifiers, templates and env reads to string values.
 type Resolver struct {
+	depth  int
 	env    map[string]string
 	consts map[string][]model.Const // by name
 }
@@ -32,6 +33,14 @@ var placeholderRe = regexp.MustCompile(`\$\{([A-Za-z0-9_.\-:]+?)(?::([^}]*))?\}`
 func (r *Resolver) envValue(key string) (string, bool) {
 	if v, ok := r.env[key]; ok {
 		return r.expand(v), true
+	}
+	// .NET settings: «A:B» is A__B in the environment, and the other way.
+	for _, alt := range []string{strings.ReplaceAll(key, ":", "__"), strings.ReplaceAll(key, "__", ":"), strings.ReplaceAll(key, ".", ":")} {
+		if alt != key {
+			if v, ok := r.env[alt]; ok {
+				return r.expand(v), true
+			}
+		}
 	}
 	return "", false
 }
@@ -66,8 +75,12 @@ func (r *Resolver) Ident(name, funcID string) (string, bool) {
 		}
 		return "${" + k + "}", false
 	}
+	file, _, _ := strings.Cut(funcID, "#")
 	pick := func(cs []model.Const) (string, bool) {
-		var global *model.Const
+		// The value assigned in the same function, then the one declared in
+		// the same file (two classes may each have their own «baseUrl»), then
+		// the repo's.
+		var global, local *model.Const
 		for i := range cs {
 			c := cs[i]
 			if c.Func != "" && c.Func == funcID {
@@ -76,19 +89,29 @@ func (r *Resolver) Ident(name, funcID string) (string, bool) {
 			if c.Func == "" && global == nil {
 				global = &cs[i]
 			}
+			if c.Func == "" && local == nil && file != "" && c.Path == file {
+				local = &cs[i]
+			}
+		}
+		if local != nil {
+			return r.constValue(*local)
 		}
 		if global != nil {
 			return r.constValue(*global)
 		}
 		return "", false
 	}
-	if v, ok := pick(r.consts[name]); ok {
-		return v, true
+	partial := ""
+	for _, n := range []string{name, lastSeg(name)} {
+		v, ok := pick(r.consts[n])
+		if ok {
+			return v, true
+		}
+		if partial == "" {
+			partial = v // known in part: «api/items/${id}», «${CATALOG_URL}»
+		}
 	}
-	if v, ok := pick(r.consts[lastSeg(name)]); ok {
-		return v, true
-	}
-	return "", false
+	return partial, false
 }
 
 func (r *Resolver) constValue(c model.Const) (string, bool) {
@@ -97,6 +120,38 @@ func (r *Resolver) constValue(c model.Const) (string, bool) {
 			return v, true
 		}
 		return "${" + c.Value + "}", false
+	}
+	if c.Kind == "template" {
+		// Each ${name} is another value of the code, followed a few steps.
+		if r.depth >= 4 {
+			return c.Value, false
+		}
+		r.depth++
+		defer func() { r.depth-- }()
+		all := true
+		v := tmplRe.ReplaceAllStringFunc(c.Value, func(m string) string {
+			inner := strings.TrimSpace(m[2 : len(m)-1])
+			if k, ok := strings.CutPrefix(inner, "env:"); ok {
+				if ev, ok := r.envValue(k); ok {
+					return ev
+				}
+				all = false
+				return "${" + k + "}"
+			}
+			if inner == "?" || inner == c.Name {
+				all = false
+				return m
+			}
+			if rv, ok := r.Ident(inner, c.Func); ok {
+				return rv
+			} else if strings.HasPrefix(rv, "${") {
+				all = false
+				return rv // an unresolved environment read keeps its name
+			}
+			all = false
+			return m
+		})
+		return v, all
 	}
 	return r.expand(c.Value), !strings.Contains(r.expand(c.Value), "${")
 }
@@ -174,7 +229,11 @@ func SplitURL(u string) (host, path, baseRef string) {
 	if strings.HasPrefix(u, "${") {
 		if i := strings.Index(u, "}"); i > 0 {
 			baseRef = u[2:i]
-			return "", u[i+1:], baseRef
+			rest := u[i+1:]
+			if strings.HasPrefix(rest, "&") || strings.HasPrefix(rest, "?") {
+				rest = "" // only a query string is appended to the base
+			}
+			return "", rest, baseRef
 		}
 	}
 	if i := strings.Index(u, "://"); i >= 0 {

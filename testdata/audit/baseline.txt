@@ -1,96 +1,144 @@
+eShop AUD-EDGE infra:rabbitmq -> repo:eShop [async/RabbitMQ/alta]
 eShop AUD-EDGE repo:eShop -> infra:postgres/@eShop [sync/SQL/alta]
-eShop AUD-C4 c:eShop/Catalog.API -> infra:postgres/@eShop [SQL] SQL · CatalogTypes, CatalogBrands, CatalogItems, +2
+eShop AUD-EDGE repo:eShop -> infra:postgres/catalogdb [sync/SQL/alta]
+eShop AUD-EDGE repo:eShop -> infra:postgres/identitydb [sync/SQL/alta]
+eShop AUD-EDGE repo:eShop -> infra:postgres/orderingdb [sync/SQL/alta]
+eShop AUD-EDGE repo:eShop -> infra:postgres/webhooksdb [sync/SQL/alta]
+eShop AUD-EDGE repo:eShop -> infra:rabbitmq [async/RabbitMQ/alta]
+eShop AUD-EDGE repo:eShop -> infra:redis/redis [sync/Redis/alta]
+eShop AUD-C4 c:eShop/Basket.API -> infra:rabbitmq [RabbitMQ] consume OrderStartedIntegrationEvent
+eShop AUD-C4 c:eShop/Basket.API -> infra:redis/redis [Redis] Redis
+eShop AUD-C4 c:eShop/Catalog.API -> infra:postgres/catalogdb [SQL] SQL · CatalogTypes, CatalogBrands, CatalogItems
+eShop AUD-C4 c:eShop/Catalog.API -> infra:rabbitmq [RabbitMQ] publica ProductPriceChangedIntegrationEvent, OrderStockRejectedIntegrationEvent, OrderStockConfirmedIntegrationEvent; consume OrderStatusChangedToAwaitingValidationIntegrationEvent, OrderStatusChangedToPaidIntegrationEvent
+eShop AUD-C4 c:eShop/HybridApp -> c:eShop/Catalog.API [HTTP] GET /api/catalog/items/{id}, GET /api/catalog/items/by, GET /api/catalog/items/withsemanticrelevance, …
+eShop AUD-C4 c:eShop/Identity.API -> infra:postgres/identitydb [SQL] SQL
+eShop AUD-C4 c:eShop/Ordering.API -> infra:postgres/orderingdb [SQL] SQL · Orders
+eShop AUD-C4 c:eShop/Ordering.API -> infra:rabbitmq [RabbitMQ] publica OrderStartedIntegrationEvent, OrderStatusChangedToCancelledIntegrationEvent, OrderStatusChangedToShippedIntegrationEvent, OrderStatusChangedToAwaitingValidationIntegrationEvent, …; consume GracePeriodConfirmedIntegrationEvent, OrderStockConfirmedIntegrationEvent, OrderStockRejectedIntegrationEvent, OrderPaymentFailedIntegrationEvent, …
+eShop AUD-C4 c:eShop/OrderProcessor -> infra:postgres/orderingdb [SQL] SQL
+eShop AUD-C4 c:eShop/OrderProcessor -> infra:rabbitmq [RabbitMQ] publica GracePeriodConfirmedIntegrationEvent
+eShop AUD-C4 c:eShop/PaymentProcessor -> infra:rabbitmq [RabbitMQ] publica OrderPaymentSucceededIntegrationEvent, OrderPaymentFailedIntegrationEvent; consume OrderStatusChangedToStockConfirmedIntegrationEvent
+eShop AUD-C4 c:eShop/WebApp -> c:eShop/Basket.API [gRPC] Basket.GetBasket, Basket.DeleteBasket, Basket.UpdateBasket, …
+eShop AUD-C4 c:eShop/WebApp -> c:eShop/Catalog.API [HTTP] GET /api/catalog/items/{id}, GET /api/catalog/items/by, GET /api/catalog/items/withsemanticrelevance
+eShop AUD-C4 c:eShop/WebApp -> c:eShop/Ordering.API [HTTP] GET /api/Orders
+eShop AUD-C4 c:eShop/WebApp -> infra:rabbitmq [RabbitMQ] consume OrderStatusChangedToShippedIntegrationEvent, OrderStatusChangedToCancelledIntegrationEvent, OrderStatusChangedToSubmittedIntegrationEvent
+eShop AUD-C4 c:eShop/WebhookClient -> c:eShop/Webhooks.API [HTTP] POST /api/webhooks, GET /api/webhooks
+eShop AUD-C4 c:eShop/Webhooks.API -> infra:postgres/webhooksdb [SQL] SQL · Subscriptions
+eShop AUD-C4 c:eShop/Webhooks.API -> infra:rabbitmq [RabbitMQ] consume ProductPriceChangedIntegrationEvent
+eShop AUD-C4 person:user -> c:eShop/HybridApp [HTTPS] usa
 eShop AUD-C4 person:user -> c:eShop/Identity.API [HTTPS] usa
-eShop AUD-UNIT Application.UnitTests dir="tests/Application.UnitTests" service (ejecutable de .NET) entries=map[http:1 job:1] uses=[postgres]
-eShop AUD-UNIT Basket.API dir="src/Basket.API" service (proyecto web de .NET) entries=map[grpc:3 http:1 job:1] uses=[]
-eShop AUD-UNIT Basket.FunctionalTests dir="tests/Basket.FunctionalTests" service (ejecutable de .NET) entries=map[http:1 job:1] uses=[]
-eShop AUD-UNIT Basket.UnitTests dir="tests/Basket.UnitTests" service (ejecutable de .NET) entries=map[http:1 job:1] uses=[]
-eShop AUD-UNIT Catalog.API dir="src/Catalog.API" service (proyecto web de .NET) entries=map[http:16 job:1] uses=[postgres]
-eShop AUD-UNIT Catalog.FunctionalTests dir="tests/Catalog.FunctionalTests" service (ejecutable de .NET) entries=map[http:1 job:1] uses=[postgres]
-eShop AUD-UNIT ClientApp.UnitTests dir="tests/ClientApp.UnitTests" cli (ejecutable de .NET) entries=map[] uses=[]
-eShop AUD-UNIT eShop.AppHost dir="src/eShop.AppHost" cli (ejecutable de .NET) entries=map[] uses=[]
-eShop AUD-UNIT eShop.AppHost.UnitTests dir="tests/eShop.AppHost.UnitTests" cli (ejecutable de .NET) entries=map[] uses=[]
-eShop AUD-UNIT HybridApp dir="src/HybridApp" cli (ejecutable de .NET) entries=map[] uses=[]
-eShop AUD-UNIT Identity.API dir="src/Identity.API" service (proyecto web de .NET) entries=map[http:20] uses=[]
-eShop AUD-UNIT Ordering.API dir="src/Ordering.API" service (proyecto web de .NET) entries=map[http:6 job:1] uses=[postgres]
-eShop AUD-UNIT Ordering.FunctionalTests dir="tests/Ordering.FunctionalTests" service (ejecutable de .NET) entries=map[http:1 job:1] uses=[postgres]
-eShop AUD-UNIT Ordering.UnitTests dir="tests/Ordering.UnitTests" service (ejecutable de .NET) entries=map[http:1 job:1] uses=[postgres]
-eShop AUD-UNIT OrderProcessor dir="src/OrderProcessor" worker (worker de .NET) entries=map[http:1 job:2] uses=[]
-eShop AUD-UNIT PaymentProcessor dir="src/PaymentProcessor" service (proyecto web de .NET) entries=map[http:1 job:1] uses=[]
-eShop AUD-UNIT WebApp dir="src/WebApp" service (proyecto web de .NET) entries=map[http:1 job:1] uses=[]
-eShop AUD-UNIT WebhookClient dir="src/WebhookClient" service (proyecto web de .NET) entries=map[http:3] uses=[]
-eShop AUD-UNIT Webhooks.API dir="src/Webhooks.API" service (proyecto web de .NET) entries=map[http:1 job:1] uses=[postgres]
-eShop AUD-UNIT Webhooks.FunctionalTests dir="tests/Webhooks.FunctionalTests" service (ejecutable de .NET) entries=map[http:1 job:1] uses=[postgres]
-eShop AUD-E map[grpc:3 http:42 job:3] type monorepo
-eShop AUD-FLOWS 48 with>1 step 13
+eShop AUD-C4 person:user -> c:eShop/WebApp [HTTPS] usa
+eShop AUD-C4 person:user -> c:eShop/WebhookClient [HTTPS] usa
+eShop AUD-UNIT Basket.API dir="src/Basket.API" service (proyecto web de .NET) entries=map[consumer:1 grpc:3 http:1 job:1] uses=[rabbitmq redis] ui=false
+eShop AUD-UNIT Catalog.API dir="src/Catalog.API" service (proyecto web de .NET) entries=map[consumer:2 http:16 job:1] uses=[postgres rabbitmq] ui=false
+eShop AUD-UNIT ClientApp dir="src/ClientApp" app (aplicación .NET MAUI) entries=map[] uses=[] ui=false
+eShop AUD-UNIT HybridApp dir="src/HybridApp" app (aplicación .NET MAUI) entries=map[] uses=[] ui=true
+eShop AUD-UNIT Identity.API dir="src/Identity.API" service (proyecto web de .NET) entries=map[http:20] uses=[postgres] ui=true
+eShop AUD-UNIT Ordering.API dir="src/Ordering.API" service (proyecto web de .NET) entries=map[consumer:5 http:6 job:1] uses=[postgres rabbitmq] ui=false
+eShop AUD-UNIT OrderProcessor dir="src/OrderProcessor" worker (worker de .NET) entries=map[http:1 job:2] uses=[postgres rabbitmq] ui=false
+eShop AUD-UNIT PaymentProcessor dir="src/PaymentProcessor" worker (proyecto web de .NET) entries=map[consumer:1 http:1 job:1] uses=[rabbitmq] ui=false
+eShop AUD-UNIT WebApp dir="src/WebApp" service (proyecto web de .NET) entries=map[consumer:3 http:1 job:1] uses=[rabbitmq] ui=true
+eShop AUD-UNIT WebhookClient dir="src/WebhookClient" service (proyecto web de .NET) entries=map[http:3] uses=[] ui=true
+eShop AUD-UNIT Webhooks.API dir="src/Webhooks.API" worker (proyecto web de .NET) entries=map[consumer:1 http:1 job:1] uses=[postgres rabbitmq] ui=false
+eShop AUD-E map[consumer:13 grpc:3 http:42 job:3] type monorepo
+eShop AUD-FLOWS 61 with>1 step 20
 full-stack-fastapi-template AUD-EDGE repo:full-stack-fastapi-template -> ext:sentry [sync/API/alta]
 full-stack-fastapi-template AUD-EDGE repo:full-stack-fastapi-template -> infra:postgres/@full-stack-fastapi-template [sync/SQL/alta]
-full-stack-fastapi-template AUD-C4 c:full-stack-fastapi-template/backend -> ext:sentry [API] API
+full-stack-fastapi-template AUD-C4 c:full-stack-fastapi-template/backend -> ext:sentry [API] init
 full-stack-fastapi-template AUD-C4 c:full-stack-fastapi-template/backend -> infra:postgres/@full-stack-fastapi-template [SQL] SQL
 full-stack-fastapi-template AUD-C4 person:user -> c:full-stack-fastapi-template/frontend [HTTPS] usa
-full-stack-fastapi-template AUD-UNIT backend dir="backend" service (Dockerfile + pyproject.toml) entries=map[http:41] uses=[postgres sentry]
-full-stack-fastapi-template AUD-UNIT frontend dir="frontend" web (Dockerfile + package.json) entries=map[] uses=[]
-full-stack-fastapi-template AUD-E map[http:41] type monorepo
-full-stack-fastapi-template AUD-FLOWS 41 with>1 step 18
+full-stack-fastapi-template AUD-UNIT backend dir="backend" service (Dockerfile + pyproject.toml) entries=map[http:23] uses=[postgres sentry] ui=false
+full-stack-fastapi-template AUD-UNIT frontend dir="frontend" web (Dockerfile + package.json) entries=map[] uses=[] ui=true
+full-stack-fastapi-template AUD-E map[http:23] type monorepo
+full-stack-fastapi-template AUD-FLOWS 23 with>1 step 18
 microservices-demo AUD-EDGE repo:microservices-demo -> infra:postgres/@microservices-demo [sync/SQL/alta]
+microservices-demo AUD-EDGE repo:microservices-demo -> infra:redis/@microservices-demo [sync/Redis/alta]
 microservices-demo AUD-C4 c:microservices-demo/cartservice -> infra:postgres/@microservices-demo [SQL] SQL
+microservices-demo AUD-C4 c:microservices-demo/cartservice -> infra:redis/@microservices-demo [Redis] Redis
+microservices-demo AUD-C4 c:microservices-demo/checkoutservice -> c:microservices-demo/cartservice [gRPC] CartService.GetCart, CartService.EmptyCart
+microservices-demo AUD-C4 c:microservices-demo/checkoutservice -> c:microservices-demo/currencyservice [gRPC] CurrencyService.Convert
+microservices-demo AUD-C4 c:microservices-demo/checkoutservice -> c:microservices-demo/emailservice [gRPC] EmailService.SendOrderConfirmation
+microservices-demo AUD-C4 c:microservices-demo/checkoutservice -> c:microservices-demo/paymentservice [gRPC] PaymentService.Charge
+microservices-demo AUD-C4 c:microservices-demo/checkoutservice -> c:microservices-demo/productcatalogservice [gRPC] ProductCatalogService.GetProduct
+microservices-demo AUD-C4 c:microservices-demo/checkoutservice -> c:microservices-demo/shippingservice [gRPC] ShippingService.GetQuote, ShippingService.ShipOrder
+microservices-demo AUD-C4 c:microservices-demo/frontend -> c:microservices-demo/adservice [gRPC] AdService.GetAds
+microservices-demo AUD-C4 c:microservices-demo/frontend -> c:microservices-demo/cartservice [gRPC] CartService.AddItem
+microservices-demo AUD-C4 c:microservices-demo/frontend -> c:microservices-demo/checkoutservice [gRPC] CheckoutService.PlaceOrder
+microservices-demo AUD-C4 c:microservices-demo/frontend -> c:microservices-demo/currencyservice [gRPC] CurrencyService.GetSupportedCurrencies, CurrencyService.Convert
+microservices-demo AUD-C4 c:microservices-demo/frontend -> c:microservices-demo/productcatalogservice [gRPC] ProductCatalogService.ListProducts
+microservices-demo AUD-C4 c:microservices-demo/frontend -> c:microservices-demo/recommendationservice [gRPC] RecommendationService.ListRecommendations
+microservices-demo AUD-C4 c:microservices-demo/frontend -> c:microservices-demo/shippingservice [gRPC] ShippingService.GetQuote
+microservices-demo AUD-C4 c:microservices-demo/productcatalogservice -> infra:postgres/@microservices-demo [SQL] SQL
+microservices-demo AUD-C4 c:microservices-demo/recommendationservice -> c:microservices-demo/productcatalogservice [gRPC] ProductCatalogService.ListProducts
 microservices-demo AUD-C4 person:user -> c:microservices-demo/frontend [HTTPS] usa
-microservices-demo AUD-UNIT adservice dir="src/adservice" service (Dockerfile + build.gradle) entries=map[grpc:1] uses=[]
-microservices-demo AUD-UNIT cartservice dir="src/cartservice/src" service (proyecto web de .NET) entries=map[grpc:4 http:1] uses=[postgres]
-microservices-demo AUD-UNIT checkoutservice dir="src/checkoutservice" service (package main) entries=map[grpc:6] uses=[]
-microservices-demo AUD-UNIT currencyservice dir="src/currencyservice" app (Dockerfile + package.json) entries=map[] uses=[]
-microservices-demo AUD-UNIT emailservice dir="src/emailservice" service (Dockerfile + requirements.txt) entries=map[grpc:2] uses=[]
-microservices-demo AUD-UNIT frontend dir="src/frontend" service (package main) entries=map[http:16] uses=[]
-microservices-demo AUD-UNIT loadgenerator dir="src/loadgenerator" app (Dockerfile + requirements.txt) entries=map[] uses=[]
-microservices-demo AUD-UNIT paymentservice dir="src/paymentservice" app (Dockerfile + package.json) entries=map[] uses=[]
-microservices-demo AUD-UNIT productcatalogservice dir="src/productcatalogservice" cli (package main) entries=map[] uses=[postgres]
-microservices-demo AUD-UNIT recommendationservice dir="src/recommendationservice" app (Dockerfile + requirements.txt) entries=map[] uses=[]
-microservices-demo AUD-UNIT shippingservice dir="src/shippingservice" cli (package main) entries=map[] uses=[]
-microservices-demo AUD-UNIT shoppingassistantservice dir="src/shoppingassistantservice" service (Dockerfile + requirements.txt) entries=map[http:1] uses=[]
-microservices-demo AUD-E map[grpc:13 http:18] type service
-microservices-demo AUD-FLOWS 31 with>1 step 17
+microservices-demo AUD-UNIT adservice dir="src/adservice" service (Dockerfile + build.gradle) entries=map[grpc:1] uses=[] ui=false
+microservices-demo AUD-UNIT cartservice dir="src/cartservice/src" service (proyecto web de .NET) entries=map[grpc:3 http:1] uses=[postgres redis] ui=false
+microservices-demo AUD-UNIT checkoutservice dir="src/checkoutservice" service (package main) entries=map[grpc:1] uses=[] ui=false
+microservices-demo AUD-UNIT currencyservice dir="src/currencyservice" service (Dockerfile + package.json) entries=map[grpc:2] uses=[] ui=false
+microservices-demo AUD-UNIT emailservice dir="src/emailservice" service (Dockerfile + requirements.txt) entries=map[grpc:1] uses=[] ui=false
+microservices-demo AUD-UNIT frontend dir="src/frontend" service (package main) entries=map[http:16] uses=[] ui=true
+microservices-demo AUD-UNIT loadgenerator dir="src/loadgenerator" app (Dockerfile + requirements.txt) entries=map[] uses=[] ui=false
+microservices-demo AUD-UNIT paymentservice dir="src/paymentservice" service (Dockerfile + package.json) entries=map[grpc:1] uses=[] ui=false
+microservices-demo AUD-UNIT productcatalogservice dir="src/productcatalogservice" service (package main) entries=map[grpc:3] uses=[postgres] ui=false
+microservices-demo AUD-UNIT recommendationservice dir="src/recommendationservice" service (Dockerfile + requirements.txt) entries=map[grpc:1] uses=[] ui=false
+microservices-demo AUD-UNIT shippingservice dir="src/shippingservice" service (package main) entries=map[grpc:2] uses=[] ui=false
+microservices-demo AUD-UNIT shoppingassistantservice dir="src/shoppingassistantservice" service (Dockerfile + requirements.txt) entries=map[http:1] uses=[] ui=false
+microservices-demo AUD-E map[grpc:15 http:18] type service
+microservices-demo AUD-FLOWS 33 with>1 step 22
 node-express-realworld-example-app AUD-EDGE repo:node-express-realworld-example-app -> infra:db/@node-express-realworld-example-app [sync/SQL/media]
 node-express-realworld-example-app AUD-C4 c:node-express-realworld-example-app -> infra:db/@node-express-realworld-example-app [SQL] SQL · article, comment, user, +1
 node-express-realworld-example-app AUD-C4 person:user -> c:node-express-realworld-example-app [HTTPS] usa
-node-express-realworld-example-app AUD-UNIT node-express-realworld-example-app dir="" service (Dockerfile + package.json) entries=map[http:20] uses=[db]
+node-express-realworld-example-app AUD-UNIT node-express-realworld-example-app dir="" service (Dockerfile + package.json) entries=map[http:20] uses=[db] ui=false
 node-express-realworld-example-app AUD-E map[http:20] type monorepo
 node-express-realworld-example-app AUD-FLOWS 20 with>1 step 19
 bank-of-anthos AUD-EDGE repo:bank-of-anthos -> infra:postgres/@bank-of-anthos [sync/SQL/alta]
 bank-of-anthos AUD-C4 c:bank-of-anthos/contacts -> infra:postgres/@bank-of-anthos [SQL] SQL
+bank-of-anthos AUD-C4 c:bank-of-anthos/userservice -> infra:postgres/@bank-of-anthos [SQL] SQL
 bank-of-anthos AUD-C4 person:user -> c:bank-of-anthos/frontend [HTTPS] usa
-bank-of-anthos AUD-UNIT contacts dir="src/accounts/contacts" service (Dockerfile + pyproject.toml) entries=map[http:4] uses=[postgres]
-bank-of-anthos AUD-UNIT frontend dir="src/frontend" service (Dockerfile + pyproject.toml) entries=map[http:11] uses=[]
-bank-of-anthos AUD-UNIT loadgenerator dir="src/loadgenerator" app (Dockerfile + pyproject.toml) entries=map[] uses=[]
-bank-of-anthos AUD-UNIT userservice dir="src/accounts/userservice" service (Dockerfile + pyproject.toml) entries=map[http:3] uses=[postgres]
+bank-of-anthos AUD-UNIT contacts dir="src/accounts/contacts" service (Dockerfile + pyproject.toml) entries=map[http:4] uses=[postgres] ui=false
+bank-of-anthos AUD-UNIT frontend dir="src/frontend" service (Dockerfile + pyproject.toml) entries=map[http:11] uses=[] ui=true
+bank-of-anthos AUD-UNIT loadgenerator dir="src/loadgenerator" app (Dockerfile + pyproject.toml) entries=map[] uses=[] ui=false
+bank-of-anthos AUD-UNIT userservice dir="src/accounts/userservice" service (Dockerfile + pyproject.toml) entries=map[http:3] uses=[postgres] ui=false
 bank-of-anthos AUD-E map[http:18] type monorepo
-bank-of-anthos AUD-FLOWS 18 with>1 step 7
+bank-of-anthos AUD-FLOWS 18 with>1 step 8
 opentelemetry-demo AUD-EDGE infra:kafka -> repo:opentelemetry-demo [async/Kafka/alta]
 opentelemetry-demo AUD-EDGE repo:opentelemetry-demo -> infra:postgres/@opentelemetry-demo [sync/SQL/alta]
 opentelemetry-demo AUD-EDGE repo:opentelemetry-demo -> infra:redis/@opentelemetry-demo [sync/Redis/alta]
 opentelemetry-demo AUD-C4 c:opentelemetry-demo/Accounting -> infra:kafka [Kafka] consume orders
-opentelemetry-demo AUD-C4 c:opentelemetry-demo/Accounting -> infra:postgres/@opentelemetry-demo [SQL] SQL · products
+opentelemetry-demo AUD-C4 c:opentelemetry-demo/Accounting -> infra:postgres/@opentelemetry-demo [SQL] SQL
 opentelemetry-demo AUD-C4 c:opentelemetry-demo/cart -> infra:redis/@opentelemetry-demo [Redis] Redis
-opentelemetry-demo AUD-C4 c:opentelemetry-demo/telemetry -> c:opentelemetry-demo/load-generator [HTTP] POST /api/cart, POST /api/checkout
+opentelemetry-demo AUD-C4 c:opentelemetry-demo/checkout -> c:opentelemetry-demo/cart [gRPC] CartService.GetCart, CartService.EmptyCart
+opentelemetry-demo AUD-C4 c:opentelemetry-demo/checkout -> c:opentelemetry-demo/email [HTTP] POST /send_order_confirmation
+opentelemetry-demo AUD-C4 c:opentelemetry-demo/checkout -> c:opentelemetry-demo/payment [gRPC] PaymentService.Charge
+opentelemetry-demo AUD-C4 c:opentelemetry-demo/checkout -> c:opentelemetry-demo/product-catalog [gRPC] ProductCatalogService.GetProduct
+opentelemetry-demo AUD-C4 c:opentelemetry-demo/checkout -> c:opentelemetry-demo/shipping [HTTP] POST /get-quote, POST /ship-order
+opentelemetry-demo AUD-C4 c:opentelemetry-demo/frontend -> c:opentelemetry-demo/ad [gRPC] AdService.GetAds
+opentelemetry-demo AUD-C4 c:opentelemetry-demo/frontend -> c:opentelemetry-demo/cart [gRPC] CartService.GetCart, CartService.AddItem, CartService.GetCart, …
+opentelemetry-demo AUD-C4 c:opentelemetry-demo/frontend -> c:opentelemetry-demo/checkout [gRPC] CheckoutService.PlaceOrder
+opentelemetry-demo AUD-C4 c:opentelemetry-demo/frontend -> c:opentelemetry-demo/product-catalog [gRPC] ProductCatalogService.GetProduct, ProductCatalogService.ListProducts, ProductCatalogService.GetProduct, …
+opentelemetry-demo AUD-C4 c:opentelemetry-demo/frontend -> c:opentelemetry-demo/recommendation [gRPC] RecommendationService.ListRecommendations
+opentelemetry-demo AUD-C4 c:opentelemetry-demo/product-catalog -> infra:postgres/@opentelemetry-demo [SQL] SQL · products
+opentelemetry-demo AUD-C4 person:user -> c:opentelemetry-demo/frontend [HTTPS] usa
 opentelemetry-demo AUD-C4 person:user -> c:opentelemetry-demo/react-native-app [HTTPS] usa
-opentelemetry-demo AUD-UNIT Accounting dir="src/accounting" worker (ejecutable de .NET) entries=map[consumer:1 job:1] uses=[kafka postgres]
-opentelemetry-demo AUD-UNIT Accounting.Tests dir="src/accounting/tests" cli (ejecutable de .NET) entries=map[] uses=[]
-opentelemetry-demo AUD-UNIT ad dir="src/ad" service (Dockerfile + build.gradle) entries=map[grpc:1] uses=[]
-opentelemetry-demo AUD-UNIT agent dir="src/agent" app (Dockerfile + requirements.txt) entries=map[] uses=[]
-opentelemetry-demo AUD-UNIT cart dir="src/cart/src" service (proyecto web de .NET) entries=map[grpc:4 http:1 job:1] uses=[redis]
-opentelemetry-demo AUD-UNIT cart.tests dir="src/cart/tests" cli (ejecutable de .NET) entries=map[] uses=[]
-opentelemetry-demo AUD-UNIT chatbot dir="src/chatbot" app (Dockerfile + requirements.txt) entries=map[] uses=[]
-opentelemetry-demo AUD-UNIT checkout dir="src/checkout" service (package main) entries=map[grpc:4] uses=[]
-opentelemetry-demo AUD-UNIT email dir="src/email" app (Dockerfile + Gemfile) entries=map[] uses=[]
-opentelemetry-demo AUD-UNIT fraud-detection dir="src/fraud-detection" app (Dockerfile + build.gradle.kts) entries=map[] uses=[]
-opentelemetry-demo AUD-UNIT frontend dir="src/frontend" service (Dockerfile + package.json) entries=map[http:8] uses=[]
-opentelemetry-demo AUD-UNIT load-generator dir="src/load-generator" service (Dockerfile + requirements.txt) entries=map[http:4] uses=[]
-opentelemetry-demo AUD-UNIT mcp dir="src/mcp" app (Dockerfile + requirements.txt) entries=map[] uses=[]
-opentelemetry-demo AUD-UNIT payment dir="src/payment" app (Dockerfile + package.json) entries=map[] uses=[]
-opentelemetry-demo AUD-UNIT product-catalog dir="src/product-catalog" cli (package main) entries=map[] uses=[postgres]
-opentelemetry-demo AUD-UNIT quote dir="src/quote" app (Dockerfile + composer.json) entries=map[] uses=[]
-opentelemetry-demo AUD-UNIT react-native-app dir="src/react-native-app" web (Dockerfile + package.json) entries=map[] uses=[]
-opentelemetry-demo AUD-UNIT recommendation dir="src/recommendation" service (Dockerfile + build.gradle) entries=map[grpc:1] uses=[]
-opentelemetry-demo AUD-UNIT telemetry dir="test/telemetry" app (Dockerfile + requirements.txt) entries=map[] uses=[]
-opentelemetry-demo AUD-UNIT telemetry-docs dir="src/telemetry-docs" app (Dockerfile + requirements.txt) entries=map[] uses=[]
-opentelemetry-demo AUD-E map[consumer:1 grpc:10 http:13 job:2] type service
-opentelemetry-demo AUD-FLOWS 26 with>1 step 10
+opentelemetry-demo AUD-UNIT Accounting dir="src/accounting" worker (ejecutable de .NET) entries=map[consumer:1 job:1] uses=[kafka postgres] ui=false
+opentelemetry-demo AUD-UNIT ad dir="src/ad" service (Dockerfile + build.gradle) entries=map[grpc:1] uses=[] ui=false
+opentelemetry-demo AUD-UNIT agent dir="src/agent" app (Dockerfile + requirements.txt) entries=map[] uses=[] ui=false
+opentelemetry-demo AUD-UNIT cart dir="src/cart/src" service (proyecto web de .NET) entries=map[grpc:3 http:1 job:1] uses=[redis] ui=false
+opentelemetry-demo AUD-UNIT chatbot dir="src/chatbot" app (Dockerfile + requirements.txt) entries=map[] uses=[] ui=false
+opentelemetry-demo AUD-UNIT checkout dir="src/checkout" service (package main) entries=map[grpc:1] uses=[] ui=false
+opentelemetry-demo AUD-UNIT currency dir="src/currency" app (Dockerfile + CMakeLists.txt) entries=map[] uses=[] ui=false
+opentelemetry-demo AUD-UNIT email dir="src/email" app (Dockerfile + Gemfile) entries=map[] uses=[] ui=false
+opentelemetry-demo AUD-UNIT flagd-ui dir="src/flagd-ui" app (Dockerfile + mix.exs) entries=map[] uses=[] ui=false
+opentelemetry-demo AUD-UNIT fraud-detection dir="src/fraud-detection" app (Dockerfile + build.gradle.kts) entries=map[] uses=[] ui=false
+opentelemetry-demo AUD-UNIT frontend dir="src/frontend" service (Dockerfile + package.json) entries=map[http:8] uses=[] ui=true
+opentelemetry-demo AUD-UNIT genproto dir="src/currency/genproto" app (Dockerfile + CMakeLists.txt) entries=map[] uses=[] ui=false
+opentelemetry-demo AUD-UNIT load-generator dir="src/load-generator" app (Dockerfile + requirements.txt) entries=map[] uses=[] ui=false
+opentelemetry-demo AUD-UNIT mcp dir="src/mcp" app (Dockerfile + requirements.txt) entries=map[] uses=[] ui=false
+opentelemetry-demo AUD-UNIT payment dir="src/payment" service (Dockerfile + package.json) entries=map[grpc:1] uses=[] ui=false
+opentelemetry-demo AUD-UNIT product-catalog dir="src/product-catalog" service (package main) entries=map[grpc:3] uses=[postgres] ui=false
+opentelemetry-demo AUD-UNIT quote dir="src/quote" app (Dockerfile + composer.json) entries=map[] uses=[] ui=false
+opentelemetry-demo AUD-UNIT react-native-app dir="src/react-native-app" web (Dockerfile + package.json) entries=map[] uses=[] ui=true
+opentelemetry-demo AUD-UNIT recommendation dir="src/recommendation" service (Dockerfile + build.gradle) entries=map[grpc:1] uses=[] ui=false
+opentelemetry-demo AUD-UNIT shipping dir="src/shipping" app (Dockerfile + Cargo.toml) entries=map[] uses=[] ui=false
+opentelemetry-demo AUD-UNIT telemetry-docs dir="src/telemetry-docs" app (Dockerfile + requirements.txt) entries=map[] uses=[] ui=false
+opentelemetry-demo AUD-E map[consumer:1 grpc:10 http:9 job:2] type service
+opentelemetry-demo AUD-FLOWS 22 with>1 step 11

@@ -29,18 +29,103 @@ type Input struct {
 	Outbounds []model.Outbound
 	// Read returns a file of the repo by its relative path (nil if absent).
 	Read func(rel string) []byte
+	// Sources are the repo's code and configuration files, by path.
+	Sources map[string][]byte
 }
 
 var (
-	csSdkRe      = regexp.MustCompile(`<Project[^>]*\bSdk\s*=\s*"([^"]+)"`)
-	csOutputRe   = regexp.MustCompile(`(?i)<OutputType>\s*(\w+)\s*</OutputType>`)
-	csTestRe     = regexp.MustCompile(`(?i)<IsTestProject>\s*true|Include="(?:Microsoft\.NET\.Test\.Sdk|xunit|nunit|MSTest\.TestFramework)"`)
+	// builder.AddNpgsqlDbContext<CatalogContext>("catalogdb"),
+	// AddRedisClient("redis"), AddSqlServer<Ctx>(…GetConnectionString("Orders"))
+	csConnRe = regexp.MustCompile(`\.\s*(?:Add(?:Keyed|Azure)?(Npgsql|Postgre\w*|SqlServer|MySql|Sqlite|Oracle|Redis|Mongo\w*|Cosmos\w*)\w*\s*(?:<[^>()]*>)?\s*\(\s*(?:connectionName:\s*)?|Use(Npgsql|SqlServer|MySql|Sqlite|Oracle)\w*\s*\(\s*[^;"]{0,120}?GetConnectionString\(\s*)"([A-Za-z][\w.\-]{0,60})"`)
+	connKind = map[string]string{"npgsql": "postgres", "postgre": "postgres", "sqlserver": "sqlserver", "mysql": "mysql", "sqlite": "sqlite", "oracle": "oracle",
+		"redis": "redis", "mongo": "mongodb", "cosmos": "cosmosdb"}
+	adoDBRe = regexp.MustCompile(`(?i)(?:Database|Initial Catalog)\s*=\s*([A-Za-z0-9_.-]+)`)
+)
+
+func connKindOf(s string) string {
+	s = strings.ToLower(s)
+	for k, v := range connKind {
+		if strings.HasPrefix(s, k) {
+			return v
+		}
+	}
+	return ""
+}
+
+// Stores names the database each db outbound of a repo with several
+// programs reaches, by outbound id: the connection the program that owns
+// the code registers («AddNpgsqlDbContext<CatalogContext>("catalogdb")»).
+// Code shared by programs that register different connections stays unnamed.
+func Stores(in Input, units []model.Deployable, env map[string]string) map[string]string {
+	out := map[string]string{}
+	if len(units) < 2 {
+		return out
+	}
+	conns := make([]map[string]map[string]bool, len(units)) // unit -> kind -> names
+	for p, b := range in.Sources {
+		if !strings.HasSuffix(p, ".cs") || symbols.IsTestPath(p) {
+			continue
+		}
+		for i, u := range units {
+			if u.Dir == "" || !within(p, u.Dir) {
+				continue
+			}
+			for _, m := range csConnRe.FindAllSubmatch(b, -1) {
+				kind, name := connKindOf(string(m[1])+string(m[2])), string(m[3])
+				if kind == "" {
+					continue
+				}
+				// The setting may hold the database's own name.
+				for _, k := range []string{"ConnectionStrings:" + name, "ConnectionStrings__" + name} {
+					if x := adoDBRe.FindStringSubmatch(env[k]); x != nil {
+						name = x[1]
+					}
+				}
+				if conns[i] == nil {
+					conns[i] = map[string]map[string]bool{}
+				}
+				if conns[i][kind] == nil {
+					conns[i][kind] = map[string]bool{}
+				}
+				conns[i][kind][strings.ToLower(name)] = true
+			}
+		}
+	}
+	for _, o := range in.Outbounds {
+		if o.Kind != model.OutDB || o.Store != "" {
+			continue
+		}
+		names := map[string]bool{}
+		for i, u := range units {
+			if u.Owns(o.Evidence.Path) {
+				for n := range conns[i][o.DB] {
+					names[n] = true
+				}
+			}
+		}
+		if len(names) == 1 {
+			for n := range names {
+				out[o.ID] = n
+			}
+		}
+	}
+	return out
+}
+
+var (
+	csSdkRe    = regexp.MustCompile(`<Project[^>]*\bSdk\s*=\s*"([^"]+)"`)
+	csOutputRe = regexp.MustCompile(`(?i)<OutputType>\s*(\w+)\s*</OutputType>`)
+	csTestRe   = regexp.MustCompile(`(?i)<IsTestProject>\s*true|Include="(?:Microsoft\.NET\.Test\.Sdk|xunit[\w.]*|nunit[\w.]*|MSTest[\w.]*|coverlet[\w.]*|Microsoft\.AspNetCore\.Mvc\.Testing|Aspire\.Hosting\.Testing)"|Sdk\s*=\s*"MSTest\.Sdk`)
+	// A test project by its name or its place: Basket.UnitTests, tests/…
+	csTestNameRe = regexp.MustCompile(`(?i)(^|[._-])(unit|functional|integration|e2e|acceptance|load)?tests?$`)
+	testDirRe    = regexp.MustCompile(`(?i)(^|/)(tests?|__tests__|spec|e2e)(/|$)`)
 	csProjRefRe  = regexp.MustCompile(`<ProjectReference[^>]*\bInclude\s*=\s*"([^"]+)"`)
+	csMauiRe     = regexp.MustCompile(`(?i)<UseMaui>\s*true|Sdk\s*=\s*"Microsoft\.NET\.Sdk\.Razor"[^>]*>[\s\S]*<UseMaui`)
 	goPackageRe  = regexp.MustCompile(`(?m)^package\s+main\b`)
 	goModuleRe   = regexp.MustCompile(`(?m)^module\s+(\S+)`)
 	webDepRe     = regexp.MustCompile(`"(react|react-dom|vue|@angular/core|svelte|next|nuxt|vite|@vitejs/[\w-]+|solid-js|preact)"\s*:`)
 	skipDirRe    = regexp.MustCompile(`(?i)(^|/)(examples?|samples?|testdata|fixtures?|vendor|third_party|node_modules|docs?)(/|$)`)
-	unitManifest = []string{"package.json", "pyproject.toml", "requirements.txt", "pom.xml", "build.gradle", "build.gradle.kts", "Gemfile", "composer.json"}
+	unitManifest = []string{"package.json", "pyproject.toml", "requirements.txt", "Pipfile", "setup.py", "pom.xml", "build.gradle", "build.gradle.kts", "Gemfile", "composer.json", "Cargo.toml", "mix.exs", "CMakeLists.txt"}
 )
 
 type unit struct {
@@ -57,7 +142,7 @@ func Units(in Input) []model.Deployable {
 	var us []*unit
 	taken := map[string]bool{}
 	add := func(u *unit) {
-		if taken[u.Dir] || skipDirRe.MatchString(u.Dir) {
+		if taken[u.Dir] || skipDirRe.MatchString(u.Dir) || testDirRe.MatchString(u.Dir) {
 			return
 		}
 		taken[u.Dir] = true
@@ -73,8 +158,9 @@ func Units(in Input) []model.Deployable {
 	}
 	for _, m := range sortedKeys(projDirs) {
 		b := in.Read(m)
-		if len(b) == 0 || csTestRe.Match(b) {
-			continue
+		pname := strings.TrimSuffix(path.Base(m), path.Ext(m))
+		if len(b) == 0 || csTestRe.Match(b) || csTestNameRe.MatchString(pname) || testDirRe.MatchString(projDirs[m]) {
+			continue // a test project builds an executable, but it is not deployed
 		}
 		sdkName, out := "", ""
 		if x := csSdkRe.FindSubmatch(b); x != nil {
@@ -85,6 +171,10 @@ func Units(in Input) []model.Deployable {
 		}
 		runs, kind := "", ""
 		switch {
+		case strings.Contains(string(b), "Aspire.AppHost.Sdk") || strings.Contains(string(b), "<IsAspireHost>true") || strings.Contains(string(b), `"Aspire.Hosting.AppHost"`):
+			continue // the Aspire host describes the deployment; it is read as such (aspire.go)
+		case csMauiRe.Match(b):
+			runs, kind = "aplicación .NET MAUI", model.UnitApp
 		case strings.HasPrefix(sdkName, "Microsoft.NET.Sdk.Web"):
 			runs, kind = "proyecto web de .NET", model.UnitService
 		case strings.HasPrefix(sdkName, "Microsoft.NET.Sdk.Worker"):
@@ -220,10 +310,11 @@ func Units(in Input) []model.Deployable {
 			name = in.Repo
 		}
 		kind, lang := model.UnitApp, manifestLang(manifest)
+		ui := false
 		if manifest == "package.json" && webDepRe.Match(in.Read(path.Join(d, manifest))) {
-			kind = model.UnitWeb
+			kind, ui = model.UnitWeb, true
 		}
-		add(&unit{Deployable: model.Deployable{Name: name, Dir: d, Kind: kind, Lang: lang, Runs: "Dockerfile + " + manifest,
+		add(&unit{Deployable: model.Deployable{Name: name, Dir: d, Kind: kind, Lang: lang, UI: ui, Runs: "Dockerfile + " + manifest,
 			Evidence: model.Evidence{Repo: in.Repo, Path: df, Line: 1}}})
 	}
 
@@ -316,8 +407,41 @@ func Units(in Input) []model.Deployable {
 		case served > 0:
 			u.Kind = model.UnitService
 		}
+		// Pages make it something a person uses, whatever else it does: when
+		// the program serves them (or is an app; a mail template is not a
+		// page). They are its own when they are in its code, or when it is
+		// the repo's only program that serves HTTP.
+		if !u.UI && (served > 0 && u.Entries[model.EntryHTTP] > 0 || u.Kind == model.UnitWeb || u.Kind == model.UnitApp) {
+			httpUnits := 0
+			for _, o := range us {
+				if o.Entries[model.EntryHTTP] > 0 {
+					httpUnits++
+				}
+			}
+			for _, d := range in.Inv.Pages {
+				inOther := false
+				for _, o := range us {
+					if o != u && o.Dir != "" && within(d, o.Dir) {
+						inOther = true
+					}
+				}
+				if u.Dir == "" && !inOther || u.Dir != "" && within(d, u.Dir) || u.Owns(d+"/x") || httpUnits == 1 && !inOther && u.Entries[model.EntryHTTP] > 0 {
+					u.UI = true
+					break
+				}
+			}
+		}
+		if u.UI && u.Kind == model.UnitWorker && served > 0 {
+			u.Kind = model.UnitService
+		}
 		sort.Strings(u.Uses)
 		sort.Strings(u.Calls)
+		for d := range u.reach {
+			if d != u.Dir && (u.Dir == "" || !within(d, u.Dir)) {
+				u.Code = append(u.Code, d)
+			}
+		}
+		sort.Strings(u.Code)
 		out = append(out, u.Deployable)
 	}
 	return out
@@ -327,8 +451,14 @@ func manifestLang(m string) string {
 	switch m {
 	case "package.json":
 		return "javascript"
-	case "pyproject.toml", "requirements.txt":
+	case "pyproject.toml", "requirements.txt", "Pipfile", "setup.py":
 		return "python"
+	case "Cargo.toml":
+		return "rust"
+	case "mix.exs":
+		return "elixir"
+	case "CMakeLists.txt":
+		return "c++"
 	case "pom.xml", "build.gradle", "build.gradle.kts":
 		return "java"
 	case "Gemfile":

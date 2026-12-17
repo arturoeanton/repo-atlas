@@ -52,6 +52,20 @@ func (d *detector) routeCall(c model.Call, recv string, ev model.Evidence) {
 	if isPy && c.Name == "add_route" && len(args) >= 3 && args[0].Kind == "string" {
 		method, args = strings.ToUpper(args[0].Value), args[1:]
 	}
+	// Python registers a route by call only with a function as handler
+	// (aiohttp, Starlette, Bottle). «self.client.get("/api/x", params=p)» of
+	// a load test or an SDK is a request, whatever the receiver is called.
+	if isPy && aiohttpAdd[c.Name] == "" && c.Name != "add_route" && c.Name != "path" && c.Name != "re_path" && c.Name != "add_url_rule" && recv != "web" {
+		isFunc := false
+		for _, a := range args[1:] {
+			if a.Key == "" && a.Kind == "ident" && len(d.byName[strings.ToLower(lastSeg(a.Value))]) > 0 {
+				isFunc = true
+			}
+		}
+		if !isFunc {
+			return
+		}
+	}
 	isDjango := c.Name == "path" || c.Name == "re_path"
 	if isDjango {
 		d.djangoRoute(c, ev)

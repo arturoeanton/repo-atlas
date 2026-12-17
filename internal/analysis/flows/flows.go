@@ -604,7 +604,7 @@ func (b *builder) walk(repo, funcID string, depth int) {
 					dbSeen[label] = true
 					store := graph.InfraNodeID(o.DB)
 					if rr := b.ix.repos[repo]; rr != nil {
-						store = graph.StoreNodeID(*rr, o.DB)
+						store = graph.StoreResolver(*rr)(o)
 					}
 					b.add(Step{From: self, To: store, Label: label, Kind: StepCall, Confidence: b.ix.edgeConf[selfRepo+">"+store], Evidence: o.Evidence})
 				}

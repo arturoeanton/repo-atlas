@@ -39,6 +39,9 @@ const (
 	maxNupkg     = 96 << 20
 	maxDLL       = 48 << 20
 	maxDLLs      = 40
+	maxDepth     = 2
+	maxNuspec    = 1 << 20
+	nuspecName   = "package.nuspec"
 	// Timeout bounds the whole resolution of a repo's packages.
 	Timeout = 90 * time.Second
 )
@@ -73,8 +76,31 @@ func Public(id string) bool {
 	if publicIDs[strings.ToLower(id)] {
 		return true
 	}
-	_, ok := sdk.Lookup(id)
-	return ok
+	if _, ok := sdk.Lookup(id); ok {
+		return true
+	}
+	// The .NET Aspire integration of a public SDK (Aspire.StackExchange.Redis,
+	// Aspire.Npgsql.EntityFrameworkCore.PostgreSQL): the SDK comes with it.
+	if rest, ok := strings.CutPrefix(strings.ToLower(id), "aspire."); ok && !strings.HasPrefix(rest, "hosting") {
+		_, ok := lookupFold(id[len("aspire."):])
+		return ok
+	}
+	return false
+}
+
+// lookupFold is sdk.Lookup for an id whose case may differ from the catalog's.
+func lookupFold(id string) (sdk.Lib, bool) {
+	if l, ok := sdk.Lookup(id); ok {
+		return l, true
+	}
+	for _, alt := range []string{"StackExchange.Redis", "RabbitMQ.Client", "Npgsql", "Microsoft.EntityFrameworkCore.SqlServer", "Microsoft.Data.SqlClient",
+		"MongoDB.Driver", "Confluent.Kafka", "Azure.Messaging.ServiceBus", "Azure.Storage.Blobs", "MySqlConnector", "NATS.Net", "Azure.AI.OpenAI", "OpenAI",
+		"Microsoft.Azure.Cosmos", "Elastic.Clients.Elasticsearch", "Pomelo.EntityFrameworkCore.MySql", "Oracle.EntityFrameworkCore", "Azure.Messaging.EventHubs"} {
+		if strings.HasPrefix(strings.ToLower(id), strings.ToLower(alt)) {
+			return sdk.Lookup(alt)
+		}
+	}
+	return sdk.Lib{}, false
 }
 
 // References reads the package references of every project of dir
@@ -173,21 +199,72 @@ func (r Resolver) Assemblies(ctx context.Context, dir string) (dlls, packages []
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 	n := 0
+	seen := map[string]bool{}
+	type item struct {
+		ref   Ref
+		depth int
+	}
+	var queue []item
 	for _, ref := range References(dir) {
-		if !Public(ref.ID) {
+		queue = append(queue, item{ref, 0})
+	}
+	for len(queue) > 0 {
+		it := queue[0]
+		queue = queue[1:]
+		id := strings.ToLower(it.ref.ID)
+		if seen[id] || !Public(it.ref.ID) {
 			continue
 		}
+		seen[id] = true
 		if n++; n > maxPackages || ctx.Err() != nil {
 			break
 		}
-		ver, files, err := r.fetch(ctx, strings.ToLower(ref.ID), ref.Version)
-		if err != nil || len(files) == 0 {
+		ver, files, err := r.fetch(ctx, id, it.ref.Version)
+		if err != nil {
 			continue
 		}
-		dlls = append(dlls, files...)
-		packages = append(packages, ref.ID+" "+ver)
+		if len(files) > 0 {
+			dlls = append(dlls, files...)
+			packages = append(packages, it.ref.ID+" "+ver)
+		}
+		// The packages it depends on carry the types its API exposes
+		// (Aspire.StackExchange.Redis → StackExchange.Redis). Only those of
+		// the catalog are followed.
+		if it.depth < maxDepth {
+			for _, d := range dependencies(filepath.Join(r.Cache, id, ver)) {
+				if !seen[strings.ToLower(d.ID)] && Public(d.ID) {
+					queue = append(queue, item{d, it.depth + 1})
+				}
+			}
+		}
 	}
 	return dlls, packages
+}
+
+var depRe = regexp.MustCompile(`<dependency\s+id="([^"]+)"(?:\s+version="([^"]*)")?`)
+
+// dependencies reads the packages an unpacked package depends on, with the
+// lowest version each range accepts.
+func dependencies(dir string) []Ref {
+	b, err := os.ReadFile(filepath.Join(dir, nuspecName))
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []Ref
+	for _, m := range depRe.FindAllSubmatch(b, -1) {
+		id := string(m[1])
+		if !idRe.MatchString(id) || seen[strings.ToLower(id)] {
+			continue
+		}
+		seen[strings.ToLower(id)] = true
+		ver := strings.Trim(strings.TrimSpace(string(m[2])), "[]() ")
+		if i := strings.IndexByte(ver, ','); i >= 0 {
+			ver = strings.TrimSpace(ver[:i])
+		}
+		out = append(out, Ref{ID: id, Version: ver})
+	}
+	return out
 }
 
 func (r Resolver) feed() string {
@@ -408,6 +485,20 @@ func unpack(nupkg []byte, dst string) error {
 			groups[k] = &group{rank: rank}
 		}
 		groups[k].files = append(groups[k].files, f)
+	}
+	// The manifest names what the package depends on.
+	for _, f := range zr.File {
+		if strings.Contains(f.Name, "/") || !strings.HasSuffix(strings.ToLower(f.Name), ".nuspec") || f.UncompressedSize64 > maxNuspec {
+			continue
+		}
+		if rc, err := f.Open(); err == nil {
+			b, err := io.ReadAll(io.LimitReader(rc, maxNuspec))
+			rc.Close() //nolint:errcheck // read-only
+			if err == nil {
+				_ = os.WriteFile(filepath.Join(dst, nuspecName), b, 0o644)
+			}
+		}
+		break
 	}
 	var best *group
 	for _, g := range groups {

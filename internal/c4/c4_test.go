@@ -134,3 +134,60 @@ func TestExports(t *testing.T) {
 		t.Errorf("graph: %d nodes, %d edges", len(g.Nodes), len(g.Edges))
 	}
 }
+
+// A repo of several programs is read outbound by outbound: each store,
+// broker and call belongs to the program whose code makes it, shared code
+// goes to every program made of it, and the names the deployment files
+// give the programs resolve the hosts they call.
+func TestCodeRelations(t *testing.T) {
+	out := func(id, kind, file string, f func(*model.Outbound)) model.Outbound {
+		o := model.Outbound{ID: id, Repo: "shop", Kind: kind, Evidence: ev(file)}
+		f(&o)
+		return o
+	}
+	shop := model.RepoResult{
+		Repo: model.RepoRef{Name: "shop"},
+		Units: []model.Deployable{
+			{Name: "Orders", Dir: "src/Orders", Kind: model.UnitService, Lang: "csharp", Entries: map[string]int{"http": 3}, Code: []string{"src/Shared"}, Evidence: ev("src/Orders/Orders.csproj")},
+			{Name: "Catalog", Dir: "src/Catalog", Kind: model.UnitService, Lang: "csharp", Entries: map[string]int{"http": 5}, Code: []string{"src/Shared"}, Evidence: ev("src/Catalog/Catalog.csproj")},
+			{Name: "Web", Dir: "src/Web", Kind: model.UnitService, Lang: "csharp", UI: true, Entries: map[string]int{"http": 1}, Evidence: ev("src/Web/Web.csproj")},
+		},
+		Config: model.Config{Services: []model.DeclaredService{{Name: "catalog-api", Dir: "src/Catalog"}, {Name: "orders-api", Dir: "src/Orders"}}},
+		Entries: []model.Entry{
+			{ID: "e1", Repo: "shop", Kind: model.EntryConsumer, Broker: "rabbitmq", Topic: "StockConfirmed", Evidence: ev("src/Orders/Program.cs")},
+		},
+		Outbounds: []model.Outbound{
+			out("o1", model.OutDB, "src/Orders/Repo.cs", func(o *model.Outbound) { o.DB, o.Store, o.Tables = "postgres", "ordersdb", []string{"Orders"} }),
+			out("o2", model.OutDB, "src/Catalog/Repo.cs", func(o *model.Outbound) { o.DB, o.Store, o.Tables = "postgres", "catalogdb", []string{"Items"} }),
+			out("o3", model.OutDB, "src/Shared/Outbox.cs", func(o *model.Outbound) { o.DB, o.Tables = "postgres", []string{"Outbox"} }),
+			out("o4", model.OutProduce, "src/Orders/Start.cs", func(o *model.Outbound) { o.Broker, o.Topic = "rabbitmq", "OrderStarted" }),
+			out("o5", model.OutHTTP, "src/Web/CatalogClient.cs", func(o *model.Outbound) { o.Method, o.Host, o.Route = "GET", "catalog-api", "/api/items" }),
+		},
+	}
+	topo := graph.Build([]model.RepoResult{shop})
+	m := Build("Shop", []model.RepoResult{shop}, topo, nil)
+	var rels []string
+	for _, r := range m.Rels {
+		rels = append(rels, r.From+" -> "+r.To+" ["+r.Label+"]")
+	}
+	want := []string{
+		"c:shop/Orders -> infra:postgres/ordersdb [SQL · Orders, Outbox]", // the shared outbox runs against each program's own database
+		"c:shop/Catalog -> infra:postgres/catalogdb [SQL · Items, Outbox]",
+		"c:shop/Orders -> infra:rabbitmq [publica OrderStarted; consume StockConfirmed]",
+		"c:shop/Web -> c:shop/Catalog [GET /api/items]",
+		"person:user -> c:shop/Web [usa]",
+	}
+	for _, w := range want {
+		if !contains(rels, w) {
+			t.Errorf("missing %q in\n%s", w, strings.Join(rels, "\n"))
+		}
+	}
+	if len(rels) != len(want) {
+		t.Errorf("%d relations:\n%s", len(rels), strings.Join(rels, "\n"))
+	}
+	for _, e := range m.Elements {
+		if strings.Contains(e.ID, "/@") {
+			t.Errorf("the repo-level store %s is drawn though no program reaches it", e.ID)
+		}
+	}
+}

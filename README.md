@@ -237,6 +237,8 @@ Muestra los endpoints, las llamadas salientes, los flujos y, opcionalmente, los 
 
 **C4.** El mapa de arquitectura dibuja los tres niveles de C4 con lo que el análisis leyó del código: **Contexto** (el sistema, quién lo usa y los sistemas externos), **Contenedores** (cada desplegable, sus bases, cachés, buckets y colas) y **Componentes** (las clases y archivos que cruzan los flujos de un contenedor). El modelo se exporta a **Structurizr DSL** (`/api/export/c4?workspace=…&format=structurizr`) y a **Mermaid C4** por nivel (`format=mermaid&level=context|containers|components&container=…`). La vista **Datos** muestra una fila por almacén con quién lo lee y lo escribe, y marca las bases compartidas y las tablas que un servicio lee de otro.
 
+**Varios programas en un repo.** Cuando un repo tiene varios desplegables, cada relación sale del programa cuyo código la hace: su base (por el nombre de la conexión que registra, `AddNpgsqlDbContext<…>("catalogdb")`), los eventos que publica y los que consume, y a qué otro programa llama. Los nombres salen del despliegue que el repo declara —`compose`, manifiestos de Kubernetes y el host de .NET Aspire—: `http://shipping:8080` es el programa de `src/shipping`. En .NET se leen además los buses de eventos tipados (`PublishAsync(new OrderStarted(…))`, `AddSubscription<TEvento, THandler>()`), los `HttpClient` tipados con su `BaseAddress` y los clientes gRPC registrados; el código generado (stubs de protobuf/gRPC) no cuenta como quien llama.
+
 Además detecta:
 - **Configuración**: compose, k8s, `.env.example`, `application.yml` y `appsettings.json`, para saber a qué servicio apunta cada URL.
 - **Dueños**: CODEOWNERS.
