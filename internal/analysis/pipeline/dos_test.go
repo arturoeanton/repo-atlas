@@ -16,21 +16,40 @@ import (
 // but leave every call unclosed for the detectors: each match used to scan
 // to the end of the file (quadratic, 5-14 s per 500 KB file before
 // brackets.Close). The whole repo must now be analyzed quickly.
+//
+// A clock limit alone depends on the machine (a shared CI runner is several
+// times slower), so the test also measures growth: half the input must take
+// about half the time. Linear work doubles; a quadratic scanner quadruples.
 func TestDetectorsLinearOnUnclosedCalls(t *testing.T) {
 	if testing.Short() || raceEnabled {
 		t.Skip("timing test: slow, and meaningless under -race")
 	}
+	half := analyzeUnclosed(t, 240_000)
+	full := analyzeUnclosed(t, 480_000)
+	t.Logf("analyzed in %s (half the input: %s)", full.Round(time.Millisecond), half.Round(time.Millisecond))
+	if full > 2*time.Minute {
+		t.Fatalf("analysis took %s", full)
+	}
+	if full > 30*time.Second && float64(full) > 3.2*float64(half) {
+		t.Fatalf("analysis took %s, %.1f× the time of half the input (%s): quadratic scanner?", full, float64(full)/float64(half), half)
+	}
+}
+
+// analyzeUnclosed analyzes a repo of hostile files of the given size each
+// and says how long it took.
+func analyzeUnclosed(t *testing.T, size int) time.Duration {
+	t.Helper()
 	fill := func(head, line string) string {
 		var sb strings.Builder
 		sb.WriteString(head)
-		for sb.Len() < 480_000 {
+		for sb.Len() < size {
 			sb.WriteString(line)
 		}
 		return sb.String()
 	}
 	var funcs strings.Builder
 	funcs.WriteString("package p\n")
-	for i := 0; funcs.Len() < 480_000; i++ {
+	for i := 0; funcs.Len() < size; i++ {
 		fmt.Fprintf(&funcs, "func f%d() {}\n", i)
 	}
 	files := map[string]string{
@@ -61,9 +80,5 @@ func TestDetectorsLinearOnUnclosedCalls(t *testing.T) {
 	if n := len(ws.Sources["x"]); n != len(files) {
 		t.Fatalf("the files must reach the detectors (got %d of %d): %v", n, len(files), ws.Degraded)
 	}
-	if d := time.Since(start); d > 30*time.Second {
-		t.Fatalf("analysis took %s: quadratic scanner?", d)
-	} else {
-		t.Logf("analyzed in %s", d.Round(time.Millisecond))
-	}
+	return time.Since(start)
 }
