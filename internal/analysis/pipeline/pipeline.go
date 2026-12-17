@@ -102,6 +102,18 @@ type WorkspaceResult struct {
 	Degraded map[string][]string `json:"degraded,omitempty"`
 }
 
+// blameBudget is how long git blame may take in each repo: the whole
+// workspace gets about three minutes, so many repos do not add up to an
+// analysis that never ends (a repo that runs out says so and keeps what it
+// blamed).
+func blameBudget(repos int) time.Duration {
+	const total = 3 * time.Minute
+	return min(people.DefaultBudget, max(total/time.Duration(max(repos, 1)), 12*time.Second))
+}
+
+// Degrade records what a stage run after the pipeline left out.
+func (ws *WorkspaceResult) Degrade(stage string, notes ...string) { ws.degrade(stage, notes...) }
+
 func (ws *WorkspaceResult) degrade(stage string, notes ...string) {
 	if len(notes) == 0 {
 		return
@@ -541,7 +553,7 @@ func Run(ctx context.Context, inputs []RepoInput, opts Options, progress Progres
 		guard(&notes, "personas de "+r.Repo.Name, func() {
 			pr = people.Analyze(ctx, people.Input{Repo: r.Repo.Name, Dir: p.dir, Files: r.Files, Sources: ws.Sources[r.Repo.Name],
 				Entries: r.Entries, Outbounds: r.Outbounds, Functions: r.Facts.Functions, CodeOwners: r.Inventory.CodeOwners},
-				people.Options{Now: opts.Now, MaxCommits: opts.MaxCommits})
+				people.Options{Now: opts.Now, MaxCommits: opts.MaxCommits, Budget: blameBudget(len(parts))})
 		})
 		if pr.BudgetHit {
 			notes = append(notes, fmt.Sprintf("personas de %s: se alcanzó el tiempo máximo de git blame; se analizaron %d archivos", r.Repo.Name, pr.BlamedFiles))

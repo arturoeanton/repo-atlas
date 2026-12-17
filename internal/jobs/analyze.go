@@ -62,13 +62,21 @@ type StageState struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+// The stages after the pipeline: what is read from the GitHub API, and
+// storing the result.
+const (
+	StageGitHub = "github"
+	StageSave   = "save"
+)
+
 // InitialStages is stored when an analysis is created.
 func InitialStages() []StageState {
 	var out []StageState
 	for _, s := range pipeline.Stages {
 		out = append(out, StageState{Key: s.Key, Label: s.Label, Status: "pending"})
 	}
-	return out
+	return append(out, StageState{Key: StageGitHub, Label: "Datos de GitHub", Status: "pending"},
+		StageState{Key: StageSave, Label: "Guardado", Status: "pending"})
 }
 
 // Deps are what the analysis needs.
@@ -126,11 +134,12 @@ type progress struct {
 func (p *progress) set(key string, pct int, detail string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	seen := false
+	seen, started := false, false
 	for i := range p.stages {
 		s := &p.stages[i]
 		if s.Key == key {
 			seen = true
+			started = s.Status != "running"
 			s.Pct, s.Detail = pct, detail
 			s.Status = "running"
 			if pct >= 100 {
@@ -141,7 +150,8 @@ func (p *progress) set(key string, pct int, detail string) {
 			s.Status, s.Pct, s.Detail = "done", 100, ""
 		}
 	}
-	if pct >= 100 || time.Since(p.last) > 500*time.Millisecond {
+	// A stage that starts is always told: what comes next may take long.
+	if pct >= 100 || started || time.Since(p.last) > 500*time.Millisecond {
 		p.flush("running", "")
 	}
 }
@@ -479,21 +489,38 @@ func analyze(ctx context.Context, d *Deps, a db.Analysis, p *progress) (*pipelin
 	// Delivery metrics and coverage from the GitHub API (real repos only).
 	var delivery *metrics.DeliveryRaw
 	if token != "" && len(ghRepos) > 0 {
-		p.set("metrics", 50, "GitHub API")
+		// Its own stage, with a time budget: the API is read for as long as
+		// that and what is missing is said, instead of an analysis that
+		// looks finished and keeps asking GitHub for minutes.
+		p.set(StageGitHub, 0, "entregas y pull requests")
 		client, err := github.New(token)
 		if err == nil {
 			re, rerr := regexp.Compile(d.Cfg.DeployWorkflowRe)
 			if rerr != nil {
 				re = nil
 			}
-			raw := metrics.FetchDelivery(ctx, client, ghRepos, metrics.FetchOptions{Since: time.Now().AddDate(-2, 0, 0), MaxPRs: d.Cfg.MaxPRs, DeployWorkflow: re, IncidentLabel: d.Cfg.IncidentLabel})
+			raw := metrics.FetchDelivery(ctx, client, ghRepos, metrics.FetchOptions{Since: time.Now().AddDate(-2, 0, 0), MaxPRs: d.Cfg.MaxPRs, DeployWorkflow: re, IncidentLabel: d.Cfg.IncidentLabel,
+				Progress: func(done, total int) {
+					p.set(StageGitHub, done*70/max(total, 1), fmt.Sprintf("entregas y pull requests · %d de %d repos", done, total))
+				}})
 			delivery = &raw
+			late := 0
+			for _, msg := range raw.Errors {
+				if strings.HasPrefix(msg, "se agotó el tiempo") {
+					late++
+				}
+			}
+			if late > 0 {
+				ws.Degrade(StageGitHub, fmt.Sprintf("se agotó el tiempo para consultar GitHub: %d de %d repos con métricas de entrega parciales", late, len(ghRepos)))
+			}
+			p.set(StageGitHub, 70, "cobertura publicada")
+			// The report CI published is newer than one committed to the repo.
+			cov := metrics.FetchCoverageAll(ctx, client, ghRepos, 0)
 			for i := range ws.Repos {
 				r := &ws.Repos[i]
 				if dbr := byName[r.Repo.Name]; !dbr.IsDemo {
-					// The report CI published is newer than one committed to the repo.
-					if v := metrics.FetchCoverage(ctx, client, metrics.RepoID{Owner: dbr.Owner, Name: dbr.Name}); v != nil {
-						r.Code.Coverage, r.Code.CoverageSource = v, model.CoverageFromArtifact
+					if v, ok := cov[dbr.Name]; ok {
+						r.Code.Coverage, r.Code.CoverageSource = &v, model.CoverageFromArtifact
 					}
 					r.Code.Health, r.Code.HealthDetail = codemetrics.Health(r.Code, r.Git, allFindings(*r))
 				}
@@ -501,15 +528,18 @@ func analyze(ctx context.Context, d *Deps, a db.Analysis, p *progress) (*pipelin
 			ws.Code = metrics.BuildCodeHealth(ws.Repos)
 			// «Personas»: GitHub logins and merged PRs of the top files
 			// (read-only calls, capped; a rate limit just stops them).
-			p.set("people", 50, "GitHub API")
+			p.set(StageGitHub, 90, "personas")
 			targets := map[string]people.GitHubRepo{}
 			for _, gr := range ghRepos {
 				targets[gr.Name] = people.GitHubRepo{Owner: gr.Owner, Name: gr.Name}
 			}
-			people.EnrichGitHub(ctx, people.NewGitHubAPI(client.Client), &ws.People, targets, people.MaxGitHubCalls)
+			pctx, pcancel := context.WithTimeout(ctx, time.Minute)
+			people.EnrichGitHub(pctx, people.NewGitHubAPI(client.Client), &ws.People, targets, people.MaxGitHubCalls)
+			pcancel()
 		}
 	}
-	p.set("metrics", 100, "")
+	p.set(StageGitHub, 100, "")
+	p.set(StageSave, 0, "guardando el resultado")
 	if err := Save(ctx, d.Store, a.WorkspaceID, a.ID, ws, delivery); err != nil {
 		if transientDB(err) {
 			err = transient(err)
