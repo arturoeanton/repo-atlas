@@ -50,7 +50,7 @@ full-stack-fastapi-template AUD-C4 person:user -> c:full-stack-fastapi-template/
 full-stack-fastapi-template AUD-UNIT backend dir="backend" service (Dockerfile + pyproject.toml) entries=map[http:23] uses=[postgres sentry] ui=false
 full-stack-fastapi-template AUD-UNIT frontend dir="frontend" web (Dockerfile + package.json) entries=map[] uses=[] ui=true
 full-stack-fastapi-template AUD-E map[http:23] type monorepo
-full-stack-fastapi-template AUD-FLOWS 23 with>1 step 18
+full-stack-fastapi-template AUD-FLOWS 23 with>1 step 20
 microservices-demo AUD-EDGE repo:microservices-demo -> infra:postgres/@microservices-demo [sync/SQL/alta]
 microservices-demo AUD-EDGE repo:microservices-demo -> infra:redis/@microservices-demo [sync/Redis/alta]
 microservices-demo AUD-C4 c:microservices-demo/cartservice -> infra:postgres/@microservices-demo [SQL] SQL
