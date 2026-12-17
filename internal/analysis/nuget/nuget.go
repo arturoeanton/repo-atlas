@@ -331,7 +331,7 @@ func (r Resolver) fetch(ctx context.Context, id, want string) (string, []string,
 		}
 	}
 	dst := filepath.Join(r.Cache, id, ver)
-	if _, err := os.Stat(filepath.Join(dst, ".ok")); err == nil {
+	if unpacked(dst) {
 		return ver, listDLLs(dst), nil
 	}
 	b, err := r.get(ctx, r.feed()+"/"+id+"/"+ver+"/"+id+"."+ver+".nupkg", maxNupkg)
@@ -349,15 +349,37 @@ func (r Resolver) fetch(ctx context.Context, id, want string) (string, []string,
 	if err := unpack(b, tmp); err != nil {
 		return "", nil, err
 	}
+	if _, err := os.Stat(filepath.Join(tmp, nuspecName)); err != nil {
+		// A package without a manifest has no dependencies: say so, or the
+		// entry would look like one unpacked before manifests were kept.
+		if err := os.WriteFile(filepath.Join(tmp, nuspecName), nil, 0o644); err != nil {
+			return "", nil, err
+		}
+	}
 	if err := os.WriteFile(filepath.Join(tmp, ".ok"), nil, 0o644); err != nil {
 		return "", nil, err
 	}
+	if _, err := os.Stat(dst); err == nil && !unpacked(dst) {
+		_ = os.RemoveAll(dst) // an entry of an older layout: replaced whole
+	}
 	if err := os.Rename(tmp, dst); err != nil {
-		if _, e := os.Stat(filepath.Join(dst, ".ok")); e != nil { // not unpacked by another analysis meanwhile
+		if !unpacked(dst) { // not unpacked by another analysis meanwhile
 			return "", nil, err
 		}
 	}
 	return ver, listDLLs(dst), nil
+}
+
+// unpacked reports whether dir holds a whole package: finished, and with
+// its manifest. An entry unpacked before manifests were kept has no
+// dependencies to follow — the analysis would silently know less than a
+// fresh cache gives — so it does not count and is fetched again.
+func unpacked(dir string) bool {
+	if _, err := os.Stat(filepath.Join(dir, ".ok")); err != nil {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, nuspecName))
+	return err == nil
 }
 
 // cached is the newest unpacked version of id with the prefix, "" if none.
@@ -368,7 +390,7 @@ func (r Resolver) cached(id, prefix string) string {
 	}
 	var vs []string
 	for _, e := range es {
-		if _, err := os.Stat(filepath.Join(r.Cache, id, e.Name(), ".ok")); err == nil {
+		if unpacked(filepath.Join(r.Cache, id, e.Name())) {
 			vs = append(vs, e.Name())
 		}
 	}
