@@ -54,8 +54,10 @@ func Parse(repo string, inv model.Inventory, src map[string][]byte) model.Config
 			}
 		case contains(inv.Compose, p):
 			parseCompose(p, b, svc, setEnv)
-		case contains(inv.K8s, p) || contains(inv.Helm, p):
+		case contains(inv.K8s, p):
 			parseK8s(p, b, svc, setEnv)
+		case contains(inv.Helm, p):
+			parseK8s(p, renderHelm(p, src), svc, setEnv)
 		case strings.HasPrefix(base, "appsettings") && ext == ".json":
 			var m map[string]any
 			if json.Unmarshal(b, &m) == nil {
@@ -283,6 +285,16 @@ func detectInfra(repo string, env, envSrc map[string]string, src map[string][]by
 				}
 			}
 		}
+	}
+	// Terraform: the managed services the repo provisions, one per kind
+	// and name.
+	for _, r := range terraformInfra(repo, inv, src) {
+		key := r.Kind + "|tf|" + r.Name
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, r)
 	}
 	return out
 }

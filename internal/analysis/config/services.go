@@ -147,14 +147,20 @@ func Services(repo string, inv model.Inventory, src map[string][]byte, env map[s
 	// ConfigMaps are declared apart from the workloads that take their
 	// environment from them (envFrom).
 	maps := map[string]map[string]string{}
+	// A chart's templates are read with the chart's own values filled in.
+	rendered := map[string][]byte{}
 	for _, p := range k8s {
-		k8sConfigMaps(p, src[p], maps)
+		rendered[p] = src[p]
+		if contains(inv.Helm, p) {
+			rendered[p] = renderHelm(p, src)
+		}
+		k8sConfigMaps(p, rendered[p], maps)
 	}
 	for _, p := range k8s {
 		if strings.EqualFold(path.Base(p), "chart.yaml") {
 			continue
 		}
-		k8sServices(p, src[p], env, maps, add)
+		k8sServices(p, rendered[p], env, maps, add)
 	}
 	var cs []string
 	for p, b := range src {

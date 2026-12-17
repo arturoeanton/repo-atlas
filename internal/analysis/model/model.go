@@ -55,6 +55,7 @@ type Inventory struct {
 	Compose     []string   `json:"compose"`
 	K8s         []string   `json:"k8s"`
 	Helm        []string   `json:"helm"`
+	Terraform   []string   `json:"terraform,omitempty"`
 	Protos      []string   `json:"protos"`
 	OpenAPI     []string   `json:"openapi"`
 	// Pages lists the directories that hold pages of a user interface
