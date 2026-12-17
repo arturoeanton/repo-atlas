@@ -28,6 +28,9 @@ const (
 	Component = "component"
 )
 
+// UnreachedNote is what a component no analyzed flow crosses says of itself.
+const UnreachedNote = "ningún flujo analizado lo cruza"
+
 // Element is a box of a C4 diagram.
 type Element struct {
 	ID     string `json:"id"`
@@ -37,6 +40,9 @@ type Element struct {
 	Desc   string `json:"desc,omitempty"`
 	Repo   string `json:"repo,omitempty"`
 	Parent string `json:"parent,omitempty"` // the container of a component
+	// Unreached marks a component of the code no analyzed flow crosses: it
+	// is there, but no entry point was followed into it.
+	Unreached bool `json:"unreached,omitempty"`
 	// Node is the topology node the element comes from (repo:…, infra:…, ext:…).
 	Node     string           `json:"node,omitempty"`
 	Evidence []model.Evidence `json:"evidence,omitempty"`
@@ -358,7 +364,7 @@ func Build(name string, repos []model.RepoResult, topo graph.Topology, fl []flow
 		kept = append(kept, e)
 	}
 	b.m.Elements = kept
-	b.components(fl)
+	b.components(fl, repos)
 	return b.m
 }
 
@@ -667,7 +673,7 @@ func firstEv(evs []model.Evidence) []model.Evidence {
 
 // components reads the components of each container from the sequence
 // flows: the classes and files a request crosses, and the calls among them.
-func (b *builder) components(fl []flows.Flow) {
+func (b *builder) components(fl []flows.Flow, repos []model.RepoResult) {
 	type acc struct {
 		el   Element
 		uses int
@@ -708,6 +714,62 @@ func (b *builder) components(fl []flows.Flow) {
 			a.uses++
 		}
 	}
+	// A flow that crosses repos is told repo by repo: the component of each
+	// of its steps is the one whose code makes the call.
+	units := flows.NewUnitIndex(repos)
+	stepFrom := func(s flows.Step) string {
+		if !strings.HasPrefix(s.From, "repo:") || s.Evidence.Path == "" {
+			return s.From
+		}
+		repo := strings.TrimPrefix(s.From, "repo:")
+		u, ok := units.At(repo, s.Evidence.Path, s.Evidence.Line)
+		if !ok {
+			return s.From
+		}
+		c := b.containerOf(repo, u.Path)
+		if c == "" {
+			return s.From
+		}
+		if _, known := home[u.ID]; !known {
+			home[u.ID] = c
+		}
+		c = home[u.ID]
+		if comps[c] == nil {
+			comps[c] = map[string]*acc{}
+		}
+		if comps[c][u.ID] == nil {
+			comps[c][u.ID] = &acc{el: Element{ID: u.ID, Kind: Component, Name: u.Label, Tech: u.Layer, Repo: repo, Parent: c,
+				Desc: path.Base(u.Path), Evidence: []model.Evidence{{Repo: repo, Path: u.Path, Line: u.Line}}}}
+		}
+		return u.ID
+	}
+	for _, f := range fl {
+		for _, s := range f.Steps {
+			if id := stepFrom(s); id != s.From && !flows.IsAnswer(s.Kind) {
+				comps[home[id]][id].uses++
+			}
+		}
+	}
+	// The components of the code no flow crosses: the diagram shows what the
+	// container is made of, not only what the followed requests touch. They
+	// rank below every crossed one, the ones with more code first.
+	for _, r := range repos {
+		for _, u := range flows.Units(r) {
+			if _, ok := home[u.ID]; ok {
+				continue
+			}
+			c := b.containerOf(u.Repo, u.Path)
+			if c == "" {
+				continue
+			}
+			home[u.ID] = c
+			if comps[c] == nil {
+				comps[c] = map[string]*acc{}
+			}
+			comps[c][u.ID] = &acc{uses: -1000 + min(u.Funcs, 999), el: Element{ID: u.ID, Kind: Component, Name: u.Label, Tech: u.Layer, Repo: u.Repo, Parent: c,
+				Desc: path.Base(u.Path) + " · " + UnreachedNote, Unreached: true, Evidence: []model.Evidence{{Repo: u.Repo, Path: u.Path, Line: u.Line}}}}
+		}
+	}
 	keep := map[string]bool{}
 	for c, m := range comps {
 		list := make([]*acc, 0, len(m))
@@ -732,7 +794,11 @@ func (b *builder) components(fl []flows.Flow) {
 	}
 	for _, f := range fl {
 		for _, s := range f.Steps {
-			if flows.IsAnswer(s.Kind) || !keep[s.From] {
+			if flows.IsAnswer(s.Kind) {
+				continue
+			}
+			s.From = stepFrom(s)
+			if !keep[s.From] {
 				continue
 			}
 			c := home[s.From]

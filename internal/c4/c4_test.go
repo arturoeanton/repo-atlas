@@ -1,6 +1,7 @@
 package c4
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -15,6 +16,13 @@ func fixture() Model {
 	catalog := model.RepoResult{
 		Repo:    model.RepoRef{Name: "catalog"},
 		Entries: []model.Entry{{Kind: model.EntryHTTP, Evidence: ev("Api/C.cs")}},
+		Facts: model.Facts{Functions: []model.Function{
+			{ID: "f1", Name: "List", Class: "ItemService", Path: "Api/Services/ItemService.cs", Start: 8},
+			{ID: "f2", Name: "Find", Class: "PriceRepository", Path: "Api/Data/PriceRepository.cs", Start: 12},
+			{ID: "f3", Name: "Save", Class: "PriceRepository", Path: "Api/Data/PriceRepository.cs", Start: 30},
+			{ID: "f4", Name: "Total", Class: "Price", Path: "Api/Domain/Price.cs", Start: 4},
+			{ID: "f5", Name: "Fake", Class: "FakeRepository", Path: "Api.Tests/FakeRepository.cs", Start: 4, Test: true},
+		}},
 		Units: []model.Deployable{
 			{Name: "Api", Dir: "Api", Kind: model.UnitService, Entries: map[string]int{"http": 9}, Evidence: ev("Api/Api.csproj")},
 			{Name: "Worker", Dir: "Worker", Kind: model.UnitWorker, Entries: map[string]int{"job": 2}, Evidence: ev("Worker/Worker.csproj")},
@@ -85,14 +93,21 @@ func TestBuild(t *testing.T) {
 	if len(m.Rels) != 6 {
 		t.Errorf("%d relations: %v", len(m.Rels), rels)
 	}
-	if n := len(m.Components["c:catalog/Api"]); n != 2 {
-		t.Errorf("Api has %d components", n)
+	// Two components a flow crosses and one of the code no flow reaches:
+	// it is shown and says so. A domain type and a test double are not
+	// components.
+	var api []string
+	for _, c := range m.Components["c:catalog/Api"] {
+		api = append(api, fmt.Sprintf("%s %v %s", c.Name, c.Unreached, c.Desc))
+	}
+	if got, want := strings.Join(api, "|"), "ItemService false ItemService.cs|ItemsController false Items.cs|PriceRepository true PriceRepository.cs · "+UnreachedNote; got != want {
+		t.Errorf("Api components:\n got %s\nwant %s", got, want)
 	}
 	if n := len(m.Components["c:catalog/Worker"]); n != 1 {
 		t.Errorf("Worker has %d components", n)
 	}
 	v := m.ComponentsOf("c:catalog/Api")
-	if len(v.Rels) != 2 || len(v.Elements) != 3 { // two components and the gateway they reach
+	if len(v.Rels) != 2 || len(v.Elements) != 4 { // three components and the gateway they reach
 		t.Errorf("components view: %d elements, %d rels", len(v.Elements), len(v.Rels))
 	}
 	ctx := m.Context()
@@ -189,5 +204,41 @@ func TestCodeRelations(t *testing.T) {
 		if strings.Contains(e.ID, "/@") {
 			t.Errorf("the repo-level store %s is drawn though no program reaches it", e.ID)
 		}
+	}
+}
+
+// A flow that crosses repos is told repo by repo; its steps still belong to
+// the component whose code makes each call, and a file that only wires the
+// routes of its classes is not a component.
+func TestComponentsOfCrossRepoFlow(t *testing.T) {
+	gw := model.RepoResult{Repo: model.RepoRef{Name: "gateway"}, Entries: []model.Entry{{Kind: model.EntryHTTP, Evidence: ev("routes/invoices.go")}},
+		Facts: model.Facts{Functions: []model.Function{
+			{ID: "g1", Name: "Create", Class: "Handler", Path: "routes/invoices.go", Start: 20, End: 40},
+			{ID: "g2", Name: "Register", Path: "routes/invoices.go", Start: 5, End: 12},
+			{ID: "g3", Name: "Verify", Class: "AuthMiddleware", Path: "middleware/auth.go", Start: 8, End: 30},
+		}}}
+	core := model.RepoResult{Repo: model.RepoRef{Name: "core"}, Entries: []model.Entry{{Kind: model.EntryGRPC, Evidence: ev("svc.go")}}}
+	topo := graph.Topology{
+		Nodes: []graph.Node{{ID: "repo:gateway", Kind: "repo", Label: "gateway", Repo: "gateway"}, {ID: "repo:core", Kind: "repo", Label: "core", Repo: "core"}},
+		Edges: []graph.Edge{{From: "repo:gateway", To: "repo:core", Kind: graph.EdgeSync, Protocol: "gRPC", Label: "gRPC", Evidence: []model.Evidence{ev("routes/invoices.go")}}},
+	}
+	fl := []flows.Flow{{Repo: "gateway", Steps: []flows.Step{
+		{From: "actor:client", To: "repo:gateway", Kind: flows.StepCall, Label: "POST /invoices", Evidence: model.Evidence{Repo: "gateway", Path: "routes/invoices.go", Line: 7}},
+		{From: "repo:gateway", To: "repo:core", Kind: flows.StepCall, Label: "CreateInvoice · gRPC", Evidence: model.Evidence{Repo: "gateway", Path: "routes/invoices.go", Line: 31}},
+		{From: "repo:core", To: "repo:gateway", Kind: flows.StepReturn, Label: "Invoice"},
+	}}}
+	m := Build("Shop", []model.RepoResult{gw, core}, topo, fl)
+	var comps, rels []string
+	for _, c := range m.Components["c:gateway"] {
+		comps = append(comps, fmt.Sprintf("%s %v", c.Name, c.Unreached))
+	}
+	for _, r := range m.CompRels["c:gateway"] {
+		rels = append(rels, r.From+" -> "+r.To+" ["+r.Label+"]")
+	}
+	if got, want := strings.Join(comps, "|"), "AuthMiddleware true|Handler false"; got != want {
+		t.Errorf("components: %s, want %s", got, want)
+	}
+	if got, want := strings.Join(rels, "|"), "cmp:gateway:Handler -> c:core [CreateInvoice · gRPC]"; got != want {
+		t.Errorf("relations: %s, want %s", got, want)
 	}
 }
