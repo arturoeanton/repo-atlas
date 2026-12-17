@@ -506,9 +506,14 @@ func (e *extractor) arg(n *sitter.Node) model.Arg {
 	case k == "argument" || k == "attribute_argument" || k == "parenthesized_expression": // C# wrappers
 		var key string
 		var last *sitter.Node
+		// «Roles = "Admin"»: the grammar gives the name as a field.
+		nameN := n.ChildByFieldName("name")
+		if nameN != nil {
+			key = strings.TrimSpace(e.text(nameN))
+		}
 		for i := uint(0); i < n.NamedChildCount(); i++ {
 			ch := n.NamedChild(i)
-			if ch == nil {
+			if ch == nil || nameN != nil && ch.StartByte() == nameN.StartByte() {
 				continue
 			}
 			switch ch.Kind() {
