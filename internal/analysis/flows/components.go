@@ -189,6 +189,10 @@ func (o *ooTypes) fieldType(p, name string) string {
 		return t
 	}
 	src := string(o.src[p])
+	if !strings.Contains(src, name) {
+		o.fieldCache[k] = ""
+		return ""
+	}
 	q := regexp.QuoteMeta(name)
 	t := ""
 	for _, re := range []*regexp.Regexp{

@@ -46,7 +46,7 @@ test('vistas del mapa: red, datos y C4', async ({ page }) => {
   // Level 2: the programs that are deployed, their stores and queues.
   await views.getByRole('button', { name: 'Contenedores' }).click()
   await expect(page.getByText('C4 · Contenedores')).toBeVisible()
-  expect(await nodes.count()).toBeGreaterThanOrEqual(7)
+  await expect.poll(() => nodes.count()).toBeGreaterThanOrEqual(7)
 
   // Level 3: the components of a container, chosen from the list.
   const components = views.getByRole('button', { name: 'Componentes' })
@@ -82,4 +82,24 @@ test('el informe incluye programas, almacenes y datos compartidos', async ({ pag
   const md = await r.text()
   expect(md).toContain('Dónde están los datos')
   expect(md).toContain('Topología')
+})
+
+// Every connection of a view is drawn the first time the view is opened, not
+// only after leaving the map and coming back.
+test('cada vista dibuja todas sus conexiones al abrirla', async ({ page }) => {
+  await analyzedDemo(page)
+  await page.goto('/w/acme/topology')
+  const views = page.getByRole('group', { name: 'Vista' })
+  await expect(page.locator('.react-flow__node').first()).toBeVisible({ timeout: 30_000 })
+  for (const v of ['Red', 'Datos', 'Contexto', 'Contenedores', 'Componentes']) {
+    // as a reader does: look at the view, then move to the next
+    await page.waitForTimeout(800)
+    await views.getByRole('button', { name: v, exact: true }).click()
+    await expect(views.getByRole('button', { name: v, exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expect.poll(async () => page.evaluate(() => {
+      const want = document.querySelectorAll('.gv-canvas ul[aria-label="Conexiones"] li').length
+      const drawn = document.querySelectorAll('.gv-canvas .react-flow__edge-path').length
+      return want > 0 && drawn === want
+    }), { message: `conexiones de ${v}`, timeout: 10_000 }).toBe(true)
+  }
 })
