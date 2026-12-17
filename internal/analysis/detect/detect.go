@@ -165,6 +165,7 @@ func Run(in Input) Result {
 	d.csRegistrations()
 	d.csDispatches()
 	d.jsClients()
+	d.javaInjectedStubs()
 	d.outbounds()
 	d.csClientHosts()
 	d.declaredEnv()
@@ -1240,6 +1241,12 @@ func (d *detector) outbounds() {
 				d.addOut(model.Outbound{Kind: model.OutDB, DB: repoDB, Method: c.Name, Tables: tables, Access: access, FromFunc: c.Func, Resolved: repoDB != "db", Evidence: ev})
 				continue
 			}
+		}
+		// A Spring Data repository of the repo: its declared type says it is
+		// the database, whatever the field or the method is called.
+		if tables, access, sql, ok := d.javaRepoAccess(c, recv); ok {
+			d.addOut(model.Outbound{Kind: model.OutDB, DB: repoDB, Method: c.Name, Tables: tables, Access: access, SQL: sql, FromFunc: c.Func, Resolved: repoDB != "db", Evidence: ev})
+			continue
 		}
 		// Database access
 		if recv == "" && strings.Contains(c.Callee, ").") {
