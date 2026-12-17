@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"github.com/arturoeanton/repo-atlas/internal/c4"
 	"html"
 	"sort"
 	"strings"
@@ -80,6 +81,9 @@ func (s *Server) export(c fiber.Ctx) error {
 			c.Set("Content-Type", "text/markdown; charset=utf-8")
 			c.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-%s.md"`, view, slugify(ws.Slug)))
 			return c.SendString(inspectionMarkdown(ws.Slug, in))
+		}
+		if view == "c4" {
+			return c4Export(c, c4.Build(ws.Name, l.Result.Repos, l.Result.Topology, l.Result.Flows), ws.Slug, format)
 		}
 		switch view {
 		case "topology":

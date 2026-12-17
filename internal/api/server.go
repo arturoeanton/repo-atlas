@@ -123,6 +123,7 @@ func (s *Server) App() *fiber.App {
 	ws := authed.Group("/workspaces/:ws", redactResponse, s.loadWorkspace)
 	ws.Get("", s.workspaceInfo)
 	ws.Get("/topology", s.topology)
+	ws.Get("/c4", s.c4)
 	ws.Put("/links", s.setLink)
 	ws.Get("/mentions", s.mentions)
 	ws.Get("/flows", s.flowList)

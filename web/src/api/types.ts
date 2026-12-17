@@ -52,6 +52,11 @@ export interface TopologyClient {
 export interface GraphStoreUser { repo: string; access: string; reads?: string[]; writes?: string[]; evidence?: Evidence }
 /** A data store (database, cache, bucket) with the services that use it. */
 export interface GraphStore { id: string; kind: string; label: string; name?: string; users: GraphStoreUser[]; shared?: boolean }
+/** The C4 model of a workspace: each level drawn as a graph. */
+export interface C4Views {
+  context: Topology; containers: Topology; components: Record<string, Topology>
+  list: { id: string; name: string; components: number }[]
+}
 export interface Topology { nodes: GraphNode[]; edges: GraphEdge[]; clients?: TopologyClient[]; stores?: GraphStore[]; data_findings?: Finding[] }
 
 /** Lifeline: repo / infra (topology ids), component (cmp:<repo>:<name>), ext (API externa) or actor (who triggers the entry). */

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import type { Edge, Node } from '@xyflow/react'
-import { useFlows, useTopology } from '../api/client'
+import { c4ExportURL, useC4, useFlows, useTopology } from '../api/client'
 import type { GraphEdge, GraphNode, Topology, WorkspaceInfo } from '../api/types'
 import { WorkspaceLayout } from '../components/WorkspaceLayout'
 import { useHighlights } from '../components/Highlight'
@@ -16,7 +16,15 @@ import { StoresPanel } from './topology/StoresPanel'
 import { Loading, QueryError } from '../components/Status'
 
 type Selection = { type: 'node' | 'edge'; id: string }
-type Mode = 'red' | 'datos'
+type Mode = 'red' | 'datos' | 'contexto' | 'contenedores' | 'componentes'
+const MODES: Mode[] = ['red', 'datos', 'contexto', 'contenedores', 'componentes']
+const C4_LEVEL: Partial<Record<Mode, string>> = { contexto: 'context', contenedores: 'containers', componentes: 'components' }
+const EMPTY: Topology = { nodes: [], edges: [] }
+
+const TITLES: Record<Mode, string> = {
+  red: 'Topología entre repos', datos: 'Dónde están los datos', contexto: 'C4 · Contexto del sistema',
+  contenedores: 'C4 · Contenedores', componentes: 'C4 · Componentes',
+}
 
 /** Default selection: the node with most findings, else the first repo. */
 export function defaultNode(t: Topology): string | undefined {
@@ -33,14 +41,28 @@ function edgeAria(e: GraphEdge, name: (id: string) => string): string {
   return `De ${from} a ${to}${e.protocol ? ` por ${e.protocol}` : ''}`
 }
 
-function TopologyView({ slug, ws, selection, onSelect, mode, onMode }: { slug: string; ws: WorkspaceInfo & { result_id: number }; selection?: Selection; onSelect: (s: Selection) => void; mode: Mode; onMode: (m: Mode) => void }) {
+function TopologyView({ slug, ws, selection, onSelect, mode, onMode, container, onContainer }: { slug: string; ws: WorkspaceInfo & { result_id: number }; selection?: Selection; onSelect: (s: Selection) => void; mode: Mode; onMode: (m: Mode) => void; container?: string; onContainer: (id: string) => void }) {
   const topo = useTopology(slug, ws.result_id)
   const flows = useFlows(slug, ws.result_id)
   const { highlights, roleOf, setHighlights } = useHighlights()
   const [layout, setLayout] = useState<Layout | null>(null)
   const [layoutErr, setLayoutErr] = useState('')
   const canData = !!topo.data && hasDataView(topo.data)
-  const data = useMemo(() => (topo.data && mode === 'datos' && canData ? dataView(topo.data) : topo.data), [topo.data, mode, canData])
+  const c4 = useC4(slug, ws.result_id)
+  const c4List = c4.data?.list ?? []
+  const containerId = container && c4.data?.components[container] ? container : c4List[0]?.id
+  // The same map draws every view: who calls whom, where the data is, and
+  // the three C4 levels.
+  const data = useMemo(() => {
+    if (!topo.data) return undefined
+    switch (mode) {
+      case 'datos': return canData ? dataView(topo.data) : topo.data
+      case 'contexto': return c4.data ? c4.data.context : undefined
+      case 'contenedores': return c4.data ? c4.data.containers : undefined
+      case 'componentes': return c4.data ? (containerId ? c4.data.components[containerId] ?? EMPTY : EMPTY) : undefined
+      default: return topo.data
+    }
+  }, [topo.data, c4.data, mode, canData, containerId])
   const clients = topo.data?.clients ?? []
   const pending = clients.filter((c) => !c.target)
 
@@ -52,7 +74,10 @@ function TopologyView({ slug, ws, selection, onSelect, mode, onMode }: { slug: s
   }, [data])
 
   useEffect(() => {
-    if (data && !selection) {
+    if (!data) return
+    // Nothing selected, or a node of another view: select one of this view.
+    const missing = selection?.type === 'node' && !data.nodes.some((n) => n.id === selection.id)
+    if (!selection || missing) {
       const id = defaultNode(data)
       if (id) onSelect({ type: 'node', id })
     }
@@ -102,8 +127,10 @@ function TopologyView({ slug, ws, selection, onSelect, mode, onMode }: { slug: s
   const selectEdge = useCallback((id: string) => onSelect({ type: 'edge', id }), [onSelect])
 
   if (topo.isError) return <QueryError error={topo.error} onRetry={() => void topo.refetch()} what="la topología" />
+  if (C4_LEVEL[mode] && c4.isError) return <QueryError error={c4.error} onRetry={() => void c4.refetch()} what="el modelo C4" />
   if (!data) return <Loading label="Cargando topología…" />
-  if (!data.nodes.length) return <div className="card empty">El análisis no encontró servicios ni conexiones entre los repos de este workspace.</div>
+  if (!data.nodes.length && mode === 'red') return <div className="card empty">El análisis no encontró servicios ni conexiones entre los repos de este workspace.</div>
+  const c4Level = C4_LEVEL[mode]
 
   const selEdge = selEdgeId ? data.edges.find((e) => e.id === selEdgeId) : undefined
   // An edge of the other view (Red/Datos) is not drawn here: show its node.
@@ -113,7 +140,7 @@ function TopologyView({ slug, ws, selection, onSelect, mode, onMode }: { slug: s
       <section className="gv-card" aria-label="Topología entre repos">
         <div className="gv-card-head">
           <div className="gv-card-title">
-            <h2>Topología entre repos</h2>
+            <h2>{TITLES[mode]}</h2>
             <span>{hasHL ? `${hlCount} ${hlCount === 1 ? 'nodo resaltado' : 'nodos resaltados'} por el agente` : `${data.nodes.length} nodos · ${data.edges.length} conexiones`}</span>
             {!hasHL && pending.length > 0 && (
               <button type="button" className="gv-pending" onClick={() => onSelect({ type: 'node', id: `repo:${pending[0]!.repo}` })}
@@ -122,11 +149,23 @@ function TopologyView({ slug, ws, selection, onSelect, mode, onMode }: { slug: s
               </button>
             )}
           </div>
-          {canData && (
-            <div className="gv-seg" role="group" aria-label="Vista">
-              <button type="button" aria-pressed={mode === 'red'} onClick={() => onMode('red')} title="Quién llama a quién">Red</button>
-              <button type="button" aria-pressed={mode === 'datos'} onClick={() => onMode('datos')} title="Dónde están los datos de cada servicio">Datos</button>
-            </div>
+          <div className="gv-seg" role="group" aria-label="Vista">
+            <button type="button" aria-pressed={mode === 'red'} onClick={() => onMode('red')} title="Quién llama a quién, repo por repo">Red</button>
+            {canData && <button type="button" aria-pressed={mode === 'datos'} onClick={() => onMode('datos')} title="Dónde están los datos de cada servicio">Datos</button>}
+            <button type="button" aria-pressed={mode === 'contexto'} onClick={() => onMode('contexto')} title="C4 nivel 1: el sistema, las personas y los sistemas externos">Contexto</button>
+            <button type="button" aria-pressed={mode === 'contenedores'} onClick={() => onMode('contenedores')} title="C4 nivel 2: los programas que se despliegan, sus almacenes y colas">Contenedores</button>
+            {c4List.length > 0 && <button type="button" aria-pressed={mode === 'componentes'} onClick={() => onMode('componentes')} title="C4 nivel 3: los componentes de un contenedor">Componentes</button>}
+          </div>
+          {mode === 'componentes' && c4List.length > 0 && (
+            <select className="gv-select" aria-label="Contenedor" value={containerId ?? ''} onChange={(e) => onContainer(e.target.value)}>
+              {c4List.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.components} componentes</option>)}
+            </select>
+          )}
+          {c4Level && (
+            <span className="gv-c4-export">
+              <a href={c4ExportURL(slug, 'structurizr')} download title="El modelo completo, para Structurizr">Structurizr DSL</a>
+              <a href={c4ExportURL(slug, 'mermaid', c4Level, c4Level === 'components' ? containerId : undefined)} download title="Este nivel como diagrama C4 de Mermaid">Mermaid C4</a>
+            </span>
           )}
           {hasHL ? <HighlightLegend onClear={() => setHighlights([])} /> : (
             <div className="gv-legend">
@@ -138,7 +177,8 @@ function TopologyView({ slug, ws, selection, onSelect, mode, onMode }: { slug: s
           )}
         </div>
         {layoutErr && <div className="error-box" style={{ margin: 16 }}>No se pudo calcular el diagrama: {layoutErr}</div>}
-        {boxes ? <GraphCanvas nodes={nodes} edges={edges} label="Mapa de nodos y conexiones" onSelectNode={selectNode} onSelectEdge={selectEdge} />
+        {!data.nodes.length && <div className="gv-canvas empty" style={{ height: 240 }}>Los flujos de este contenedor no cruzan componentes.</div>}
+        {!data.nodes.length ? null : boxes ? <GraphCanvas nodes={nodes} edges={edges} label="Mapa de nodos y conexiones" onSelectNode={selectNode} onSelectEdge={selectEdge} />
           : !layoutErr && <div className="gv-canvas empty" style={{ height: 540 }}>Calculando diagrama…</div>}
         {mode === 'datos' && canData && <StoresPanel stores={topo.data?.stores ?? []} onSelect={selectNode} />}
       </section>
@@ -173,13 +213,17 @@ export default function TopologyPage() {
       return n
     }, { replace: !(sp.has('node') || sp.has('edge')) })
   }, [setSp, sp])
-  const mode: Mode = sp.get('vista') === 'datos' ? 'datos' : 'red'
+  const mode: Mode = MODES.find((m) => m === sp.get('vista')) ?? 'red'
   const onMode = useCallback((m: Mode) => {
-    setSp((p) => { const n = new URLSearchParams(p); if (m === 'datos') n.set('vista', 'datos'); else n.delete('vista'); return n }, { replace: true })
+    setSp((p) => { const n = new URLSearchParams(p); if (m === 'red') n.delete('vista'); else n.set('vista', m); n.delete('node'); n.delete('edge'); return n }, { replace: true })
+  }, [setSp])
+  const container = sp.get('contenedor') ?? undefined
+  const onContainer = useCallback((id: string) => {
+    setSp((p) => { const n = new URLSearchParams(p); n.set('contenedor', id); n.delete('node'); n.delete('edge'); return n }, { replace: true })
   }, [setSp])
   return (
     <WorkspaceLayout title="Mapa de arquitectura" exportView={{ view: 'topology' }} agent={{ view: 'topology', node: selection?.type === 'node' ? selection.id : undefined, onSelectNode: (id) => onSelect({ type: 'node', id }) }}>
-      {(ws) => <TopologyView key={ws.result_id} slug={workspace} ws={ws} selection={selection} onSelect={onSelect} mode={mode} onMode={onMode} />}
+      {(ws) => <TopologyView key={ws.result_id} slug={workspace} ws={ws} selection={selection} onSelect={onSelect} mode={mode} onMode={onMode} container={container} onContainer={onContainer} />}
     </WorkspaceLayout>
   )
 }
