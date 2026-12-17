@@ -7,9 +7,9 @@ import type { AISettingsResponse } from '../../api/types'
 
 const BASE: AISettingsResponse = {
   can_edit: true, source: 'env', agy_bridge: false,
-  providers: ['agy', 'lmstudio', 'ollama', 'codex', 'anthropic'], efforts: ['low', 'medium', 'high'],
-  settings: { order: ['agy'], agy_model: '', agy_effort: 'low', agy_timeout_sec: 180, lmstudio_url: 'http://localhost:1234', lmstudio_model: '', anthropic_model: 'claude-sonnet-5-5', ollama_url: '', ollama_model: '', codex_model: '' },
-  anthropic_key: { set: false }, ollama_key: { set: false },
+  providers: ['openai', 'agy', 'lmstudio', 'ollama', 'codex', 'anthropic'], efforts: ['low', 'medium', 'high'],
+  settings: { order: ['agy'], agy_model: '', agy_effort: 'low', agy_timeout_sec: 180, lmstudio_url: 'http://localhost:1234', lmstudio_model: '', anthropic_model: 'claude-sonnet-5-5', ollama_url: '', ollama_model: '', openai_url: '', openai_model: '', codex_model: '' },
+  anthropic_key: { set: false }, ollama_key: { set: false }, openai_key: { set: false },
   status: { enabled: true, provider: 'agy', model: 'Gemini (Antigravity)', message: '', checked: [{ name: 'agy', ok: true }, { name: 'lmstudio', ok: true }] },
 }
 type Call = [string, RequestInit | undefined]
@@ -65,6 +65,33 @@ describe('Configuración de IA', () => {
     // The key is never shown back.
     expect(within(d).getByLabelText('Clave de API')).toHaveValue('')
     expect(within(d).getByLabelText('Clave de API')).toHaveAttribute('placeholder', expect.stringMatching(/guardada/))
+  })
+
+  it('the organization\'s own provider asks for its address, key and model, and saves them', async () => {
+    const fetch = mockFetch({ '/api/ai/settings': BASE, '/api/ai/models': { models: [{ id: 'corp-large' }, { id: 'corp-small' }] } })
+    const d = await open()
+    await userEvent.click(within(d).getByRole('radio', { name: /IA de tu organización/ }))
+    const panel = within(d).getByRole('region', { name: 'Configuración de IA de tu organización' })
+    // Nothing can be tested until there is an address.
+    expect(within(panel).getByRole('button', { name: 'Probar conexión' })).toBeDisabled()
+    await userEvent.type(within(panel).getByLabelText('Dirección base'), 'https://ia.acme.example/v1')
+    await userEvent.type(within(panel).getByLabelText('Clave de API'), 'corp-token-0123456789-abcdef')
+    // The model is typed: a gateway may not publish its list.
+    await userEvent.type(within(panel).getByRole('combobox', { name: 'Modelo' }), 'corp-large')
+    expect(within(panel).getByRole('button', { name: 'Probar conexión' })).toBeEnabled()
+
+    fetch.mockImplementationOnce(async () => new Response(JSON.stringify({ ...BASE, source: 'ui',
+      settings: { ...BASE.settings, order: ['openai'], openai_url: 'https://ia.acme.example/v1', openai_model: 'corp-large' }, openai_key: { set: true, source: 'ui' } }), { status: 200 }))
+    await userEvent.click(within(d).getByRole('button', { name: 'Guardar cambios' }))
+    await within(d).findByText(/Cambios guardados/)
+    const put = calls(fetch).find(([, init]) => init?.method === 'PUT')!
+    const body = JSON.parse(String(put[1]?.body))
+    expect(body.settings.order).toEqual(['openai'])
+    expect(body.settings.openai_url).toBe('https://ia.acme.example/v1')
+    expect(body.settings.openai_model).toBe('corp-large')
+    expect(body.openai_key).toBe('corp-token-0123456789-abcdef')
+    // The key is never shown again.
+    expect(within(panel).getByLabelText('Clave de API')).toHaveValue('')
   })
 
   it('ChatGPT explains the one-time sign in, needs no key and lists the plan models', async () => {

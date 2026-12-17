@@ -58,7 +58,7 @@ type Provider interface {
 
 // Config selects and configures providers.
 type Config struct {
-	Provider       string // auto | agy | lmstudio | ollama | codex | anthropic | none
+	Provider       string // auto | openai | agy | lmstudio | ollama | codex | anthropic | none
 	AgyBin         string
 	AgyModel       string
 	AgyBridgeURL   string
@@ -72,6 +72,12 @@ type Config struct {
 	OllamaURL   string
 	OllamaModel string
 	OllamaKey   string
+	// OpenAI-compatible server of the organization (its own AI gateway, or
+	// any service that speaks the OpenAI chat API): base URL as the OpenAI
+	// SDKs take it (https://ia.example.com/v1), key and model.
+	OpenAIURL   string
+	OpenAIModel string
+	OpenAIKey   string
 	// Codex CLI signed in with a ChatGPT subscription.
 	CodexBin     string
 	CodexModel   string
@@ -82,7 +88,7 @@ type Config struct {
 }
 
 // ErrDisabled means no provider is available.
-var ErrDisabled = errors.New("la IA está desactivada: no hay ningún proveedor disponible (agy, LM Studio, Ollama, ChatGPT o Anthropic)")
+var ErrDisabled = errors.New("la IA está desactivada: no hay ningún proveedor disponible (el de la organización, agy, LM Studio, Ollama, ChatGPT o Anthropic)")
 
 // Status is what the UI shows about the AI.
 type Status struct {
@@ -132,6 +138,9 @@ func buildProviders(c Config) []Provider {
 	}
 	ps := []Provider{}
 	for _, n := range order {
+		if n == "openai" && c.OpenAIURL == "" && len(c.Order) == 0 {
+			continue // nobody configured it: it is not a provider that failed
+		}
 		if p, err := ProviderFor(n, c); err == nil {
 			ps = append(ps, p)
 		}

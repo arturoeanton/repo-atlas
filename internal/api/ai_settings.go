@@ -18,6 +18,7 @@ import (
 const (
 	anthropicKeySubject = "ai:anthropic"
 	ollamaKeySubject    = "ai:ollama"
+	openaiKeySubject    = "ai:openai"
 )
 
 // aiSettingsPoll is how soon every process (API, worker) applies a change
@@ -37,7 +38,8 @@ func (s *Server) currentAI(ctx context.Context) (cfg ai.Config, version string, 
 		slog.Warn("configuración de IA guardada inválida: se usa la del entorno")
 		return cfg, "env", nil, ai.Keys{}, nil
 	}
-	keys := ai.Keys{Anthropic: s.openKey(anthropicKeySubject, row.AnthropicKey), Ollama: s.openKey(ollamaKeySubject, row.OllamaKey)}
+	keys := ai.Keys{Anthropic: s.openKey(anthropicKeySubject, row.AnthropicKey), Ollama: s.openKey(ollamaKeySubject, row.OllamaKey),
+		OpenAI: s.openKey(openaiKeySubject, row.OpenAIKey)}
 	return st.Apply(cfg, keys), row.UpdatedAt.UTC().Format(time.RFC3339Nano), &st, keys, nil
 }
 
@@ -80,6 +82,7 @@ type aiSettingsResponse struct {
 	// The keys themselves are never returned.
 	AnthropicKey aiKeyInfo `json:"anthropic_key"`
 	OllamaKey    aiKeyInfo `json:"ollama_key"`
+	OpenAIKey    aiKeyInfo `json:"openai_key"`
 	// What the server can run: agy goes through the host bridge in Docker.
 	AgyBridge bool      `json:"agy_bridge"`
 	Providers []string  `json:"providers"`
@@ -107,6 +110,7 @@ func (s *Server) aiSettingsPayload(c fiber.Ctx) (aiSettingsResponse, error) {
 	}
 	r.AnthropicKey = keyInfo(keysUI.Anthropic, s.Cfg.AI.AnthropicKey)
 	r.OllamaKey = keyInfo(keysUI.Ollama, s.Cfg.AI.OllamaKey)
+	r.OpenAIKey = keyInfo(keysUI.OpenAI, s.Cfg.AI.OpenAIKey)
 	return r, nil
 }
 
@@ -135,6 +139,8 @@ type aiSettingsRequest struct {
 	ClearAnthropicKey bool   `json:"clear_anthropic_key"`
 	OllamaKey         string `json:"ollama_key"`
 	ClearOllamaKey    bool   `json:"clear_ollama_key"`
+	OpenAIKey         string `json:"openai_key"`
+	ClearOpenAIKey    bool   `json:"clear_openai_key"`
 }
 
 // checkKey accepts something shaped like an API key (never echoed back).
@@ -175,6 +181,7 @@ func (s *Server) putAISettings(c fiber.Ctx) error {
 	}
 	req.AnthropicKey = strings.TrimSpace(req.AnthropicKey)
 	req.OllamaKey = strings.TrimSpace(req.OllamaKey)
+	req.OpenAIKey = strings.TrimSpace(req.OpenAIKey)
 	if err := req.Settings.Validate(); err != nil {
 		return fail(fiber.StatusBadRequest, err.Error())
 	}
@@ -189,13 +196,17 @@ func (s *Server) putAISettings(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	oa, err := s.keyChange("el proveedor compatible con OpenAI", openaiKeySubject, req.OpenAIKey, req.ClearOpenAIKey)
+	if err != nil {
+		return err
+	}
 	data, _ := json.Marshal(req.Settings)
 	u := user(c)
-	if err := s.Store.SaveAISettings(c.Context(), data, ak, ok, u.ID); err != nil {
+	if err := s.Store.SaveAISettings(c.Context(), data, ak, ok, oa, u.ID); err != nil {
 		return err
 	}
 	// Never the keys: only what changed and who changed it.
-	slog.Info("configuración de IA actualizada", "por", u.Login, "orden", strings.Join(req.Settings.Order, ","), "clave_anthropic", ak.Mode, "clave_ollama", ok.Mode)
+	slog.Info("configuración de IA actualizada", "por", u.Login, "orden", strings.Join(req.Settings.Order, ","), "clave_anthropic", ak.Mode, "clave_ollama", ok.Mode, "clave_openai", oa.Mode)
 	if err := s.AI.Reload(c.Context()); err != nil {
 		return err
 	}
@@ -228,8 +239,8 @@ func (s *Server) draftProvider(c fiber.Ctx) (ai.Provider, error) {
 	if err := req.Settings.Validate(); err != nil {
 		return nil, fail(fiber.StatusBadRequest, err.Error())
 	}
-	keys := ai.Keys{Anthropic: strings.TrimSpace(req.AnthropicKey), Ollama: strings.TrimSpace(req.OllamaKey)}
-	for _, k := range [][2]string{{"Anthropic", keys.Anthropic}, {"Ollama", keys.Ollama}} {
+	keys := ai.Keys{Anthropic: strings.TrimSpace(req.AnthropicKey), Ollama: strings.TrimSpace(req.OllamaKey), OpenAI: strings.TrimSpace(req.OpenAIKey)}
+	for _, k := range [][2]string{{"Anthropic", keys.Anthropic}, {"Ollama", keys.Ollama}, {"el proveedor compatible con OpenAI", keys.OpenAI}} {
 		if k[1] != "" {
 			if err := checkKey(k[0], k[1]); err != nil {
 				return nil, err
@@ -245,6 +256,9 @@ func (s *Server) draftProvider(c fiber.Ctx) (ai.Provider, error) {
 	}
 	if req.ClearOllamaKey {
 		base.OllamaKey = ""
+	}
+	if req.ClearOpenAIKey {
+		base.OpenAIKey = ""
 	}
 	p, err := ai.ProviderFor(req.Provider, req.Settings.Apply(base, keys))
 	if err != nil {

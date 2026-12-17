@@ -49,7 +49,7 @@ func TestAISettingsFromUI(t *testing.T) {
 
 	// Invalid settings are rejected and nothing is stored.
 	for _, body := range []string{
-		`{"settings":{"order":["openai"]}}`,
+		`{"settings":{"order":["copilot"]}}`,
 		`{"settings":{"order":["agy"],"agy_model":"--dangerously-skip-permissions"}}`,
 		`{"settings":{"order":["lmstudio"],"lmstudio_url":"file:///etc/passwd"}}`,
 		`{"settings":{"order":["anthropic"]},"anthropic_key":"corta"}`,
@@ -102,6 +102,27 @@ func TestAISettingsFromUI(t *testing.T) {
 	}
 	if cfg, _, _, keys, _ := c.srv.CurrentAIForTest(context.Background()); cfg.OllamaKey != ollamaKey || keys.Ollama == "" || cfg.OllamaModel != "gpt-oss:120b" {
 		t.Fatal("la clave de Ollama no se aplica")
+	}
+
+	// The organization's own OpenAI-compatible provider: address and model
+	// in the settings, its key sealed apart and never returned.
+	corpKey := "corp-token-0123456789-CORP-PRUEBA"
+	code, b = c.do(http.MethodPut, "/api/ai/settings", `{"settings":{"order":["openai"],"openai_url":"https://ia.acme.example/v1","openai_model":"corp-large"},"openai_key":"`+corpKey+`"}`)
+	if code != 200 || bytes.Contains(b, []byte("CORP-PRUEBA")) || !strings.Contains(string(b), `"openai_key":{"set":true,"source":"ui"}`) {
+		t.Fatalf("clave del proveedor de la organización: %d %s", code, b)
+	}
+	row, _, _ = c.srv.Store.GetAISettings(context.Background())
+	if len(row.OpenAIKey) == 0 || bytes.Contains(row.OpenAIKey, []byte("CORP-PRUEBA")) {
+		t.Fatal("la clave del proveedor de la organización no quedó cifrada")
+	}
+	if cfg, _, _, keys, _ := c.srv.CurrentAIForTest(context.Background()); cfg.OpenAIKey != corpKey || keys.OpenAI == "" || cfg.OpenAIURL != "https://ia.acme.example/v1" || cfg.OpenAIModel != "corp-large" {
+		t.Fatal("la configuración del proveedor de la organización no se aplica")
+	}
+	if code, b := c.do(http.MethodPut, "/api/ai/settings", `{"settings":{"order":["openai"],"openai_url":"https://user:pass@ia.acme.example/v1"}}`); code != 400 {
+		t.Fatalf("una URL con credenciales debe rechazarse: %d %s", code, b)
+	}
+	if code, b := c.do(http.MethodPut, "/api/ai/settings", `{"settings":{"order":["openai"],"openai_url":"https://ia.acme.example/v1"},"clear_openai_key":true}`); code != 200 || strings.Contains(string(b), `"openai_key":{"set":true`) {
+		t.Fatalf("borrar la clave: %d %s", code, b)
 	}
 
 	// Without the admin role: read-only.

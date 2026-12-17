@@ -59,7 +59,7 @@ func withRedaction(p Provider) Provider {
 // injection must not find the database, the encryption key or tokens in
 // its environment.
 var childSecretEnv = []string{"APP_SECRET_KEY", "APP_SECRET_KEY_PREVIOUS", "DATABASE_URL", "GITHUB_TOKEN", "GH_TOKEN",
-	"GITHUB_CLIENT_SECRET", "GITHUB_CLIENT_ID", "ANTHROPIC_API_KEY", "OLLAMA_API_KEY", "OPENAI_API_KEY", "AGY_BRIDGE_TOKEN", "PGPASSWORD", "PGPASSFILE", "PGUSER", "PGHOST", "PGDATABASE"}
+	"GITHUB_CLIENT_SECRET", "GITHUB_CLIENT_ID", "ANTHROPIC_API_KEY", "OLLAMA_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL", "AGY_BRIDGE_TOKEN", "PGPASSWORD", "PGPASSFILE", "PGUSER", "PGHOST", "PGDATABASE"}
 
 // A variable that carries a connection is a secret whatever it is called
 // (TEST_DATABASE_URL, REPORTING_DSN): by its name, or by a value that is a
