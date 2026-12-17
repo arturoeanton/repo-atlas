@@ -664,9 +664,11 @@ type WorkspaceData struct {
 	// People («Personas») is absent in results stored before that view.
 	People json.RawMessage `json:"people,omitempty"`
 	// Summary («Resumen» cards) is absent in results stored before that view.
-	Summary  json.RawMessage        `json:"summary,omitempty"`
-	Delivery *metrics.DeliveryRaw   `json:"delivery,omitempty"`
-	At       time.Time              `json:"analyzed_at"`
+	Summary  json.RawMessage      `json:"summary,omitempty"`
+	Delivery *metrics.DeliveryRaw `json:"delivery,omitempty"`
+	At       time.Time            `json:"analyzed_at"`
+	// Analyzer is the pipeline.Version that made it ("" before it was kept).
+	Analyzer string                 `json:"analyzer,omitempty"`
 	Extra    map[string]interface{} `json:"extra,omitempty"`
 }
 
@@ -691,7 +693,7 @@ func Save(ctx context.Context, s *store.Store, workspaceID, analysisID int64, ws
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 	q := s.WithTx(tx)
 	aid := pgtype.Int8{Int64: analysisID, Valid: analysisID > 0}
-	data := WorkspaceData{Delivery: delivery, At: time.Now()}
+	data := WorkspaceData{Delivery: delivery, At: time.Now(), Analyzer: pipeline.Version}
 	if len(ws.Degraded) > 0 {
 		data.Extra = map[string]interface{}{"degraded": ws.Degraded}
 	}

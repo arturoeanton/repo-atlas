@@ -204,10 +204,10 @@ func withLinks(r model.RepoResult, links []store.WorkspaceLink) model.RepoResult
 	}
 	cs := make([]model.ExternalClient, len(r.Clients))
 	for i, c := range r.Clients {
-		c.Suggest, c.Target, c.TargetBy, c.LearnedFrom = nil, "", "", ""
+		c.Suggest, c.Target, c.TargetBy, c.LearnedFrom, c.TargetEntry = nil, "", "", "", ""
 		for _, k := range links {
 			if k.FromRepo == r.Repo.Name && k.ClientType == c.Type {
-				c.Target, c.TargetBy = k.ToRepo, k.By
+				c.Target, c.TargetBy, c.TargetEntry = k.ToRepo, k.By, k.ToEntry
 			}
 		}
 		cs[i] = c
@@ -224,8 +224,8 @@ func withLinks(r model.RepoResult, links []store.WorkspaceLink) model.RepoResult
 // for that repo replaces it.
 func learnLinks(repos []model.RepoResult, links []store.WorkspaceLink, allowed map[string]bool) {
 	type lesson struct {
-		to, from, by, pkg string
-		clash             bool
+		to, from, by, pkg, entry string
+		clash                    bool
 	}
 	pkgOf := map[string]string{} // repo|type -> package
 	for _, r := range repos {
@@ -242,9 +242,13 @@ func learnLinks(repos []model.RepoResult, links []store.WorkspaceLink, allowed m
 		l := learned[k.ClientType]
 		switch {
 		case l == nil:
-			learned[k.ClientType] = &lesson{to: k.ToRepo, from: k.FromRepo, by: k.By, pkg: pkg}
+			learned[k.ClientType] = &lesson{to: k.ToRepo, from: k.FromRepo, by: k.By, pkg: pkg, entry: k.ToEntry}
 		case l.to != k.ToRepo:
 			l.clash = true // people sent it to different repos: nothing to learn
+		case l.entry == "":
+			l.entry = k.ToEntry
+		case k.ToEntry != "" && k.ToEntry != l.entry:
+			l.entry = "-" // they agree on the repo, not on the entry
 		}
 	}
 	for i := range repos {
@@ -252,13 +256,25 @@ func learnLinks(repos []model.RepoResult, links []store.WorkspaceLink, allowed m
 		var cs []model.ExternalClient
 		for j, c := range r.Clients {
 			l := learned[c.Type]
-			if l == nil || l.clash || c.Target != "" || l.to == r.Repo.Name || l.pkg != "" && c.Package != "" && l.pkg != c.Package {
+			if l == nil || l.clash || l.to == r.Repo.Name || l.pkg != "" && c.Package != "" && l.pkg != c.Package {
 				continue
+			}
+			entry := l.entry
+			if entry == "-" {
+				entry = ""
+			}
+			if c.Target != "" && (c.Target != l.to || c.TargetEntry != "" || entry == "") {
+				continue // its own target, or nothing to add to it
 			}
 			if cs == nil {
 				cs = append([]model.ExternalClient(nil), r.Clients...)
 			}
-			cs[j].Target, cs[j].TargetBy, cs[j].LearnedFrom, cs[j].Suggest = l.to, l.by, l.from, nil
+			if c.Target == "" {
+				cs[j].Target, cs[j].TargetBy, cs[j].Suggest = l.to, l.by, nil
+			}
+			// The code (or a person) already gave the repo: the entry is
+			// what is learned.
+			cs[j].TargetEntry, cs[j].LearnedFrom = entry, l.from
 		}
 		if cs != nil {
 			r.Clients = cs

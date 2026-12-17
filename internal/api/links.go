@@ -4,12 +4,18 @@ import (
 	"encoding/json"
 
 	"github.com/gofiber/fiber/v3"
+
+	"github.com/arturoeanton/repo-atlas/internal/analysis/flows"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/model"
 )
 
 type linkReq struct {
 	From   string `json:"from"`
 	Client string `json:"client"`
 	To     string `json:"to"` // "" removes the link
+	// Entry is the entry of To the calls arrive at («POST /data/{name}»),
+	// "" when the person does not say.
+	Entry string `json:"entry"`
 }
 
 // setLink declares where a package client of a repo sends its calls (PUT
@@ -41,14 +47,33 @@ func (s *Server) setLink(c fiber.Ctx) error {
 	if !found {
 		return fail(fiber.StatusBadRequest, "el análisis no tiene ese cliente")
 	}
+	if req.Entry != "" && !hasEntry(w.Loaded.Result.Repos, req.To, req.Entry) {
+		return fail(fiber.StatusBadRequest, "ese servicio no tiene esa entrada")
+	}
 	var err error
 	if req.To == "" {
 		err = s.Store.DeleteWorkspaceLink(c.Context(), w.WS.ID, req.From, req.Client)
 	} else {
-		err = s.Store.SetWorkspaceLink(c.Context(), w.WS.ID, req.From, req.Client, req.To, u.ID)
+		err = s.Store.SetWorkspaceLink(c.Context(), w.WS.ID, req.From, req.Client, req.To, req.Entry, u.ID)
 	}
 	if err != nil {
 		return err
 	}
 	return c.JSON(fiber.Map{"ok": true})
+}
+
+// hasEntry reports whether a repo of the analysis has an entry with code
+// named so («POST /data/{name}», as the sequences name it).
+func hasEntry(repos []model.RepoResult, repo, entry string) bool {
+	for _, r := range repos {
+		if r.Repo.Name != repo {
+			continue
+		}
+		for _, e := range r.Entries {
+			if e.HandlerFunc != "" && flows.Trigger(e) == entry {
+				return true
+			}
+		}
+	}
+	return false
 }

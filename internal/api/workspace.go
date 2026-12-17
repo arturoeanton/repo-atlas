@@ -16,6 +16,7 @@ import (
 	"github.com/arturoeanton/repo-atlas/internal/ai"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/flows"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/model"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/pipeline"
 	"github.com/arturoeanton/repo-atlas/internal/metrics"
 	"github.com/arturoeanton/repo-atlas/internal/store/db"
 )
@@ -79,6 +80,8 @@ func (s *Server) workspaceInfo(c fiber.Ctx) error {
 		out["languages"] = keys(langs)
 		out["analyzed_at"] = w.Loaded.Data.At
 		out["result_id"] = w.Loaded.ResultID
+		// Made by an older analyzer: what it learned since is not in it.
+		out["stale"] = w.Loaded.Data.Analyzer != pipeline.Version
 		// Partial analysis: stage -> notes (already filtered to visible repos).
 		if d, ok := w.Loaded.Data.Extra["degraded"]; ok && d != nil {
 			out["degraded"] = d

@@ -90,6 +90,9 @@ type Step struct {
 	// the repo: the sequence can be read method by method.
 	FromFn string `json:"from_fn,omitempty"`
 	ToFn   string `json:"to_fn,omitempty"`
+	// Client is the type of the package client the call is made through
+	// (IRepositoryClient): where it arrives is what a person can correct.
+	Client string `json:"client,omitempty"`
 }
 
 // Detail is a flow at the granularity of its components (classes), kept
@@ -155,6 +158,9 @@ type index struct {
 	// client; clientTo: repo -> client type -> the repo it reaches.
 	clientCalls map[string]map[string]model.ClientCall
 	clientTo    map[string]map[string]string
+	// clientEntry: repo -> client type -> the entry of the target a person
+	// declared («POST /data/{name}»).
+	clientEntry map[string]map[string]string
 }
 
 func buildIndex(repos []model.RepoResult, topo graph.Topology) *index {
@@ -204,12 +210,13 @@ func buildIndex(repos []model.RepoResult, topo graph.Topology) *index {
 				continue
 			}
 			if ix.clientTo == nil {
-				ix.clientTo, ix.clientCalls = map[string]map[string]string{}, map[string]map[string]model.ClientCall{}
+				ix.clientTo, ix.clientCalls, ix.clientEntry = map[string]map[string]string{}, map[string]map[string]model.ClientCall{}, map[string]map[string]string{}
 			}
 			if ix.clientTo[name] == nil {
-				ix.clientTo[name], ix.clientCalls[name] = map[string]string{}, map[string]model.ClientCall{}
+				ix.clientTo[name], ix.clientCalls[name], ix.clientEntry[name] = map[string]string{}, map[string]model.ClientCall{}, map[string]string{}
 			}
 			ix.clientTo[name][c.Type] = c.Target
+			ix.clientEntry[name][c.Type] = c.TargetEntry
 		}
 		if ix.clientTo[name] != nil {
 			for _, cc := range r.ClientCalls {
@@ -688,15 +695,24 @@ func (b *builder) walk(repo, funcID string, depth int) {
 		if cc, ok := b.ix.clientCalls[repo][fmt.Sprintf("%s|%d", funcID, c.Line)]; ok && cc.Method == c.Name {
 			if target := b.ix.clientTo[repo][cc.Type]; target != "" && b.ix.repos[target] != nil {
 				label := cc.Type + "." + cc.Method + "()"
-				if len(c.Args) > 0 && c.Args[0].Kind == "string" && c.Args[0].Value != "" && len(c.Args[0].Value) <= 60 {
-					label += " · " + c.Args[0].Value
+				if what := clientArg(c, calls); what != "" {
+					label += " · " + what
 				}
 				if !clientSeen[label] {
 					clientSeen[label] = true
 					to := graph.RepoNodeID(target)
 					conf := b.ix.edgeConf[selfRepo+">"+to]
-					b.add(Step{From: self, To: to, Label: label, Kind: StepCall, Confidence: conf, Evidence: cc.Evidence})
-					b.add(Step{From: to, To: self, Label: "respuesta", Kind: StepReturn, Confidence: conf, Evidence: cc.Evidence})
+					if te, ok := b.ix.entryNamed(target, b.ix.clientEntry[repo][cc.Type]); ok {
+						// A person said which entry of the target receives
+						// it: the flow goes on inside that repo.
+						tc := b.entryComp(te)
+						b.add(Step{From: self, To: tc, Label: label, Kind: StepCall, Handler: te.Handler, ToFn: te.Handler, Confidence: conf, Evidence: cc.Evidence, Client: cc.Type})
+						b.walk(te.Repo, te.HandlerFunc, depth+1)
+						b.add(Step{From: tc, To: self, Label: "respuesta", Kind: StepReturn, FromFn: te.Handler, Confidence: conf, Evidence: te.Evidence})
+					} else {
+						b.add(Step{From: self, To: to, Label: label, Kind: StepCall, Confidence: conf, Evidence: cc.Evidence, Client: cc.Type})
+						b.add(Step{From: to, To: self, Label: "respuesta", Kind: StepReturn, Confidence: conf, Evidence: cc.Evidence})
+					}
 				}
 				continue
 			}
@@ -1292,6 +1308,11 @@ func buildFlow(ix *index, e model.Entry) built {
 	}
 	if cross {
 		steps, funcs = b.collapse()
+		// Nobody of the workspace calls the entry: a client does, and the
+		// error endings go back to it.
+		if rn := graph.RepoNodeID(e.Repo); len(steps) == 0 || steps[0].To != rn || steps[0].From == rn || steps[0].Kind != StepCall {
+			steps = append(b.trigger(e, rn), steps...)
+		}
 	} else {
 		steps = append(b.trigger(e, entryNode), steps...)
 	}
@@ -1442,6 +1463,55 @@ func (b *builder) trigger(e model.Entry, entryNode string) []Step {
 		return nil // consumers start at the broker
 	}
 	return []Step{{From: actor, To: entryNode, Label: label, Kind: StepCall, Handler: e.Handler, ToFn: e.Handler, Confidence: model.ConfHigh, Evidence: e.Evidence}}
+}
+
+// entryNamed finds the entry of a repo a person named («POST /data/{name}»).
+func (ix *index) entryNamed(repo, name string) (model.Entry, bool) {
+	r := ix.repos[repo]
+	if name == "" || r == nil {
+		return model.Entry{}, false
+	}
+	for _, e := range r.Entries {
+		if e.HandlerFunc != "" && Trigger(e) == name {
+			return e, true
+		}
+	}
+	return model.Entry{}, false
+}
+
+// clientArg says what a call through a package client asks for, when the
+// code writes it: the literal it passes, or the literals of the call that
+// builds the request in the same function («query = BuildQuery(source,
+// "listar_complementos", …)» → listar_complementos).
+func clientArg(c model.Call, calls []model.Call) string {
+	if len(c.Args) == 0 {
+		return ""
+	}
+	lits := func(args []model.Arg) string {
+		var out []string
+		for _, a := range args {
+			if a.Kind == "string" && a.Value != "" && len(a.Value) <= 60 && len(out) < 2 {
+				out = append(out, a.Value)
+			}
+		}
+		return strings.Join(out, " / ")
+	}
+	a := c.Args[0]
+	switch a.Kind {
+	case "string":
+		return lits(c.Args[:1])
+	case "ident":
+		var best string
+		for _, o := range calls {
+			if o.Assign == a.Value && o.Line <= c.Line {
+				if l := lits(o.Args); l != "" {
+					best = l // the assignment nearest above the call
+				}
+			}
+		}
+		return best
+	}
+	return ""
 }
 
 // collapse maps component lifelines to their repo and drops the arrows that
