@@ -31,7 +31,7 @@ type FetchOptions struct {
 }
 
 // DefaultBudget is how long the GitHub API is read for a workspace.
-const DefaultBudget = 2 * time.Minute
+const DefaultBudget = 6 * time.Minute
 
 // prWorkers is how many pull requests of a repo are detailed at once, and
 // repoWorkers how many repos are read at once.

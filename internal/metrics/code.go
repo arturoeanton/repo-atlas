@@ -57,10 +57,13 @@ type Thresholds struct {
 	DuplicationPct float64 `json:"duplication_pct"`
 	Coverage       float64 `json:"coverage"`
 	BusFactor      int     `json:"bus_factor"`
+	// BusFactorMinCommits: with fewer commits than this a low bus factor
+	// says nothing yet, and is not flagged.
+	BusFactorMinCommits int `json:"bus_factor_min_commits"`
 }
 
 // DefaultThresholds are the team defaults.
-var DefaultThresholds = Thresholds{AvgComplexity: 8, DuplicationPct: 8, Coverage: 60, BusFactor: 1}
+var DefaultThresholds = Thresholds{AvgComplexity: 8, DuplicationPct: 8, Coverage: 60, BusFactor: 1, BusFactorMinCommits: 20}
 
 func primaryLang(r model.RepoResult) string {
 	langs := ""
@@ -118,7 +121,7 @@ func BuildCodeHealth(repos []model.RepoResult) CodeHealth {
 		if row.Coverage != nil && *row.Coverage < ch.Thresholds.Coverage {
 			row.Flags = append(row.Flags, "coverage")
 		}
-		if row.BusFactor != nil && *row.BusFactor <= ch.Thresholds.BusFactor && r.Git.Commits >= 20 {
+		if row.BusFactor != nil && *row.BusFactor <= ch.Thresholds.BusFactor && r.Git.Commits >= ch.Thresholds.BusFactorMinCommits {
 			row.Flags = append(row.Flags, "bus_factor")
 		}
 		if r.Git.Available {

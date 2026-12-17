@@ -27,16 +27,20 @@ type Config struct {
 	PreviousSecretKeys []string
 	// AdminLogins may change server-wide settings (AI) from the UI. In
 	// development everyone can.
-	AdminLogins       []string
-	WebURL            string
-	APIURL            string
-	GitHubClientID    string
-	GitHubSecret      string
-	GitHubToken       string // dev mode: log in with this token
-	DevLogin          bool   // allow the demo user without GitHub
-	DemoReposDir      string
-	CloneDepth        int
-	RepoTimeout       time.Duration
+	AdminLogins    []string
+	WebURL         string
+	APIURL         string
+	GitHubClientID string
+	GitHubSecret   string
+	GitHubToken    string // dev mode: log in with this token
+	DevLogin       bool   // allow the demo user without GitHub
+	DemoReposDir   string
+	CloneDepth     int
+	RepoTimeout    time.Duration
+	// GitHubTime and PeopleTime bound the two stages that grow with the
+	// number of repos: reading the GitHub API and git blame.
+	GitHubTime        time.Duration
+	PeopleTime        time.Duration
 	MaxRepoMB         int
 	MaxCloneMB        int // disk cap of one clone (.git + checkout)
 	MaxFiles          int // file-count cap of one checkout
@@ -115,6 +119,8 @@ func Load() Config {
 		DemoReposDir:       env("DEMO_REPOS_DIR", "testdata/repos"),
 		CloneDepth:         envInt("ANALYSIS_CLONE_DEPTH", 500),
 		RepoTimeout:        envDur("ANALYSIS_REPO_TIMEOUT", 10*time.Minute),
+		GitHubTime:         envDur("ANALYSIS_GITHUB_TIME", 6*time.Minute),
+		PeopleTime:         envDur("ANALYSIS_PEOPLE_TIME", 8*time.Minute),
 		MaxRepoMB:          envInt("ANALYSIS_MAX_REPO_MB", 500),
 		MaxCloneMB:         envInt("ANALYSIS_MAX_CLONE_MB", 1024),
 		MaxFiles:           envInt("ANALYSIS_MAX_FILES", 200000),

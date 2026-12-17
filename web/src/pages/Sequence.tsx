@@ -101,7 +101,7 @@ function SequenceBody({ workspace, flowId, flows, flowsError, detail, loading, e
           {error ? <div className="error-box" style={{ margin: 16 }}>{error.message}</div>
             : !flow ? <div className="empty">{loading ? 'Cargando flujo…' : 'Selecciona un endpoint.'}</div>
             : steps.length === 0 ? <div className="empty">Este flujo no tiene pasos reconstruidos.</div>
-            : <SequenceDiagram flow={flow} findings={findings} selected={selected} onSelect={setPicked} />}
+            : <SequenceDiagram flow={flow} findings={findings} selected={selected} onSelect={setPicked} follow={picked !== null} />}
         </DiagramCard>
         </div>
 

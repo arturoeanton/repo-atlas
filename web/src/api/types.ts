@@ -142,7 +142,7 @@ export interface DoraCard { key: string; label: string; value: number | null; di
 export type MetricState = 'ok' | 'parcial' | 'sin_conexion' | 'sin_datos'
 export interface MetricSource { key: 'code' | 'git' | 'github' | 'coverage'; label: string; feeds: string; state: MetricState; detail: string; with: number; total: number }
 export interface MetricsResponse {
-  code: { repos: RepoHealth[]; hotspots: Hotspot[]; thresholds: { avg_complexity: number; duplication_pct: number; coverage: number; bus_factor: number }; git_available: boolean; hotspot_days?: number }
+  code: { repos: RepoHealth[]; hotspots: Hotspot[]; thresholds: { avg_complexity: number; duplication_pct: number; coverage: number; bus_factor: number; bus_factor_min_commits?: number }; git_available: boolean; hotspot_days?: number }
   delivery: {
     period_days: number; dora: DoraCard[]; available: boolean; reason?: string
     prs: { first_review_hours: number | null; cycle_days: number | null; avg_size: number | null; stale_open: number; stale_top_repo?: string; stale_top_count?: number; samples: number; needs?: string; state?: MetricState; why?: string }

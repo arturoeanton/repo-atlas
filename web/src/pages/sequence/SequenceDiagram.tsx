@@ -35,9 +35,11 @@ interface Props {
   findings: Record<string, Finding[]>
   selected: number | null
   onSelect: (n: number) => void
+  /** the selected step was picked by the reader (not chosen by the page): keep it in view */
+  follow?: boolean
 }
 
-export function SequenceDiagram({ flow, findings, selected, onSelect }: Props) {
+export function SequenceDiagram({ flow, findings, selected, onSelect, follow = true }: Props) {
   const { roleOf: roleOfId } = useHighlights()
   // A component lifeline is highlighted when the agent highlights its repo.
   const roleOf = (id: string) => {
@@ -61,9 +63,12 @@ export function SequenceDiagram({ flow, findings, selected, onSelect }: Props) {
   useEffect(() => {
     const k = steps.findIndex((s) => s.n === selected)
     const box = ref.current?.parentElement
-    if (opened.current !== flow.id) {
-      opened.current = flow.id
-      if (box) box.scrollLeft = 0
+    const first = opened.current !== flow.id
+    opened.current = flow.id
+    // The step the page chose by itself (the first one with findings) does
+    // not move the diagram: only one the reader picked, or came to by a link.
+    if (!follow) {
+      if (first && box) box.scrollLeft = 0
       return
     }
     if (k < 0 || !box || box.scrollWidth <= box.clientWidth) return
@@ -71,7 +76,7 @@ export function SequenceDiagram({ flow, findings, selected, onSelect }: Props) {
     const b = index.get(steps[k].to) ?? 0
     const mid = (cx(a) + cx(b)) / 2
     if (mid < box.scrollLeft + 60 || mid > box.scrollLeft + box.clientWidth - 60) box.scrollLeft = Math.max(0, mid - box.clientWidth / 2)
-  }, [selected, flow.id])
+  }, [selected, flow.id, follow])
   const errors = steps.filter((s) => s.kind === 'error').length
   const body = steps.length - errors
   const summary = `Diagrama de secuencia de ${flow.name}: ${body} ${body === 1 ? 'paso' : 'pasos'}${errors ? ` y ${errors} ${errors === 1 ? 'final de error' : 'finales de error'}` : ''} entre ${parts.map((p) => p.label).join(', ')}`
