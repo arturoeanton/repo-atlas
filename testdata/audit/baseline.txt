@@ -12,10 +12,10 @@ eShop AUD-C4 c:eShop/Catalog.API -> infra:postgres/catalogdb [SQL] SQL · Catalo
 eShop AUD-C4 c:eShop/Catalog.API -> infra:rabbitmq [RabbitMQ] publica ProductPriceChangedIntegrationEvent, OrderStockRejectedIntegrationEvent, OrderStockConfirmedIntegrationEvent; consume OrderStatusChangedToAwaitingValidationIntegrationEvent, OrderStatusChangedToPaidIntegrationEvent
 eShop AUD-C4 c:eShop/HybridApp -> c:eShop/Catalog.API [HTTP] GET /api/catalog/items/{id}, GET /api/catalog/items/by, GET /api/catalog/items/withsemanticrelevance, …
 eShop AUD-C4 c:eShop/Identity.API -> infra:postgres/identitydb [SQL] SQL
-eShop AUD-C4 c:eShop/Ordering.API -> infra:postgres/orderingdb [SQL] SQL · Orders
-eShop AUD-C4 c:eShop/Ordering.API -> infra:rabbitmq [RabbitMQ] publica OrderStartedIntegrationEvent, OrderStatusChangedToCancelledIntegrationEvent, OrderStatusChangedToShippedIntegrationEvent, OrderStatusChangedToAwaitingValidationIntegrationEvent, …; consume GracePeriodConfirmedIntegrationEvent, OrderStockConfirmedIntegrationEvent, OrderStockRejectedIntegrationEvent, OrderPaymentFailedIntegrationEvent, …
 eShop AUD-C4 c:eShop/OrderProcessor -> infra:postgres/orderingdb [SQL] SQL
 eShop AUD-C4 c:eShop/OrderProcessor -> infra:rabbitmq [RabbitMQ] publica GracePeriodConfirmedIntegrationEvent
+eShop AUD-C4 c:eShop/Ordering.API -> infra:postgres/orderingdb [SQL] SQL · Orders
+eShop AUD-C4 c:eShop/Ordering.API -> infra:rabbitmq [RabbitMQ] publica OrderStartedIntegrationEvent, OrderStatusChangedToCancelledIntegrationEvent, OrderStatusChangedToShippedIntegrationEvent, OrderStatusChangedToAwaitingValidationIntegrationEvent, …; consume GracePeriodConfirmedIntegrationEvent, OrderStockConfirmedIntegrationEvent, OrderStockRejectedIntegrationEvent, OrderPaymentFailedIntegrationEvent, …
 eShop AUD-C4 c:eShop/PaymentProcessor -> infra:rabbitmq [RabbitMQ] publica OrderPaymentSucceededIntegrationEvent, OrderPaymentFailedIntegrationEvent; consume OrderStatusChangedToStockConfirmedIntegrationEvent
 eShop AUD-C4 c:eShop/WebApp -> c:eShop/Basket.API [gRPC] Basket.GetBasket, Basket.DeleteBasket, Basket.UpdateBasket, …
 eShop AUD-C4 c:eShop/WebApp -> c:eShop/Catalog.API [HTTP] GET /api/catalog/items/{id}, GET /api/catalog/items/by, GET /api/catalog/items/withsemanticrelevance
@@ -33,8 +33,8 @@ eShop AUD-UNIT Catalog.API dir="src/Catalog.API" service (proyecto web de .NET) 
 eShop AUD-UNIT ClientApp dir="src/ClientApp" app (aplicación .NET MAUI) entries=map[] uses=[] ui=false
 eShop AUD-UNIT HybridApp dir="src/HybridApp" app (aplicación .NET MAUI) entries=map[] uses=[] ui=true
 eShop AUD-UNIT Identity.API dir="src/Identity.API" service (proyecto web de .NET) entries=map[http:20] uses=[postgres] ui=true
-eShop AUD-UNIT Ordering.API dir="src/Ordering.API" service (proyecto web de .NET) entries=map[consumer:5 http:6 job:1] uses=[postgres rabbitmq] ui=false
 eShop AUD-UNIT OrderProcessor dir="src/OrderProcessor" worker (worker de .NET) entries=map[http:1 job:2] uses=[postgres rabbitmq] ui=false
+eShop AUD-UNIT Ordering.API dir="src/Ordering.API" service (proyecto web de .NET) entries=map[consumer:5 http:6 job:1] uses=[postgres rabbitmq] ui=false
 eShop AUD-UNIT PaymentProcessor dir="src/PaymentProcessor" worker (proyecto web de .NET) entries=map[consumer:1 http:1 job:1] uses=[rabbitmq] ui=false
 eShop AUD-UNIT WebApp dir="src/WebApp" service (proyecto web de .NET) entries=map[consumer:3 http:1 job:1] uses=[rabbitmq] ui=true
 eShop AUD-UNIT WebhookClient dir="src/WebhookClient" service (proyecto web de .NET) entries=map[http:3] uses=[] ui=true
