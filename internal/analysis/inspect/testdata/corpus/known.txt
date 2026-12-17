@@ -1,2 +1,1 @@
 # Accepted misses of the corpus: lang/case path:line rule FP|FN reason
-java/springapp src/main/java/com/acme/web/ReportController.java:28 sql-injection FN el detector sql-concat de «Datos» (sesión 6) no reconoce JdbcTemplate.update con concatenación
