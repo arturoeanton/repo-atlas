@@ -137,6 +137,9 @@ const ARIA = {
 }
 
 const FIT_PAD = 20
+// A drawing that almost fits at the readable zoom is shown whole, a little
+// smaller, instead of with a sliver cut off.
+const NEAR_FIT = 0.85
 const CTRL_H = 44 // room for the zoom controls under the drawing
 const FIT = { padding: { top: `${FIT_PAD}px`, left: `${FIT_PAD}px`, right: `${FIT_PAD}px`, bottom: `${CTRL_H}px` } as const, maxZoom: 1 }
 
@@ -163,12 +166,19 @@ function AutoFit({ readableZoom, focusId }: { readableZoom?: number; focusId?: s
   useEffect(() => {
     if (!w || !h) return
     void rf.fitView(FIT).then(() => {
-      if (!readableZoom || rf.getZoom() >= readableZoom) return
+      if (!readableZoom || rf.getZoom() >= readableZoom * NEAR_FIT) return
       const n = (focusId && rf.getNode(focusId)) || rf.getNodes()[0]
       if (!n) return
       const nw = n.measured?.width ?? n.width ?? 0
       const nh = n.measured?.height ?? n.height ?? 0
-      void rf.setCenter(n.position.x + nw / 2, n.position.y + nh / 2, { zoom: readableZoom })
+      // Center on the node only along the axis that does not fit, and never
+      // past the ends of the drawing: no empty band beside it.
+      const b = rf.getNodesBounds(rf.getNodes())
+      const along = (lo: number, len: number, view: number, at: number) => {
+        const half = view / readableZoom / 2
+        return len <= 2 * half ? lo + len / 2 : Math.min(Math.max(at, lo + half - FIT_PAD), lo + len - half + FIT_PAD)
+      }
+      void rf.setCenter(along(b.x, b.width, w, n.position.x + nw / 2), along(b.y, b.height, h - CTRL_H, n.position.y + nh / 2), { zoom: readableZoom })
     })
   }, [rf, w, h, readableZoom, focusId])
   return null
@@ -199,7 +209,8 @@ export function GraphCanvas({ nodes, edges, onSelectNode, onSelectEdge, label, m
     return () => ro.disconnect()
   }, [])
   const size = useMemo(() => contentSize(nodes), [nodes])
-  const scale = size && width ? Math.max(readableZoom ?? 0, Math.min(1, (width - 2 * FIT_PAD) / size.w)) : 1
+  const fit = size && width ? Math.min(1, (width - 2 * FIT_PAD) / size.w) : 1
+  const scale = readableZoom && fit < readableZoom * NEAR_FIT ? readableZoom : fit
   const height = Math.round(Math.min(maxHeight, Math.max(minHeight, size ? size.h * scale + FIT_PAD + CTRL_H + 4 : minHeight)))
   const onNodesChange = useCallback<OnNodesChange>((ch) => {
     for (const c of ch.getByType('select')) if (c.selected) onSelectNode(c.id)

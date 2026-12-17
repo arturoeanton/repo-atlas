@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import type { Edge, Node } from '@xyflow/react'
 import { downloadPNG } from '../components/ExportMenu'
@@ -96,6 +96,11 @@ function TopologyView({ slug, ws, selection, onSelect, mode, onMode, container, 
   const selEdgeId = selection?.type === 'edge' ? selection.id : undefined
   const lastNode = useLastNode(selNodeId)
   const layout = laid && laid.of === data ? laid.layout : null
+  // A map too wide to read whole opens on the node selected when it was
+  // drawn; choosing another one afterwards does not move the view.
+  const focusOf = useRef<{ rev: number; id?: string }>({ rev: -1 })
+  if (laid && focusOf.current.rev !== laid.rev && selNodeId) focusOf.current = { rev: laid.rev, id: selNodeId }
+  const focus = focusOf.current.id
   const boxes = layout?.boxes
 
   const nodes = useMemo<Node[]>(() => {
@@ -188,7 +193,7 @@ function TopologyView({ slug, ws, selection, onSelect, mode, onMode, container, 
         </div>
         {layoutErr && <div className="error-box" style={{ margin: 16 }}>No se pudo calcular el diagrama: {layoutErr}</div>}
         {!data.nodes.length && <div className="gv-canvas empty" style={{ height: 240 }}>Los flujos de este contenedor no cruzan componentes.</div>}
-        {!data.nodes.length ? null : boxes ? <GraphCanvas key={laid?.rev} nodes={nodes} edges={edges} label="Mapa de nodos y conexiones" onSelectNode={selectNode} onSelectEdge={selectEdge} />
+        {!data.nodes.length ? null : boxes ? <GraphCanvas key={laid?.rev} readableZoom={0.65} focusId={focus} nodes={nodes} edges={edges} label="Mapa de nodos y conexiones" onSelectNode={selectNode} onSelectEdge={selectEdge} />
           : !layoutErr && <div className="gv-canvas empty" style={{ height: 540 }}>Calculando diagrama…</div>}
         {c4Level && c4.data && <C4Editor slug={slug} edits={c4.data.edits ?? []} canEdit={!!c4.data.can_edit} node={selNode} nodes={data.nodes} level={c4Level} />}
         {mode === 'datos' && canData && <StoresPanel stores={topo.data?.stores ?? []} onSelect={selectNode} />}

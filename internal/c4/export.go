@@ -354,8 +354,12 @@ func (v View) Graph() graph.Topology {
 			sub = append(sub, by+" · en el código: "+e.CodeName)
 		}
 		var parts []string
+		var pieces []string
 		for _, s := range sub {
-			if s != "" && !contains(parts, s) {
+			pieces = append(pieces, strings.Split(s, " · ")...)
+		}
+		for _, s := range pieces {
+			if s != "" && !contains(parts, s) && !said(parts, s) {
 				parts = append(parts, s)
 			}
 		}
@@ -400,4 +404,22 @@ func contains(xs []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// said reports whether every word of s is already in the parts: after
+// «TypeScript, React», «TypeScript» and «React» add nothing.
+func said(parts []string, s string) bool {
+	have := map[string]bool{}
+	for _, p := range parts {
+		for _, w := range strings.FieldsFunc(strings.ToLower(p), func(r rune) bool { return r == ' ' || r == ',' }) {
+			have[w] = true
+		}
+	}
+	ws := strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return r == ' ' || r == ',' })
+	for _, w := range ws {
+		if !have[w] {
+			return false
+		}
+	}
+	return len(ws) > 0
 }
