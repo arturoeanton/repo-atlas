@@ -446,6 +446,9 @@ type ExternalClient struct {
 	// («DataGateway:BaseUri» → the repo named …DataGateway): shown for a
 	// person to confirm, never drawn by itself.
 	Suggest *ClientSuggestion `json:"suggest,omitempty"`
+	// LearnedFrom: nobody declared this repo's target; it is the one a
+	// person declared for the same client in the repo named here.
+	LearnedFrom string `json:"learned_from,omitempty"`
 }
 
 // ClientSuggestion is a candidate target of an external client.

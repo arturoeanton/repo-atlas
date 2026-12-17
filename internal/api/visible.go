@@ -204,7 +204,7 @@ func withLinks(r model.RepoResult, links []store.WorkspaceLink) model.RepoResult
 	}
 	cs := make([]model.ExternalClient, len(r.Clients))
 	for i, c := range r.Clients {
-		c.Suggest, c.Target, c.TargetBy = nil, "", ""
+		c.Suggest, c.Target, c.TargetBy, c.LearnedFrom = nil, "", "", ""
 		for _, k := range links {
 			if k.FromRepo == r.Repo.Name && k.ClientType == c.Type {
 				c.Target, c.TargetBy = k.ToRepo, k.By
@@ -214,6 +214,56 @@ func withLinks(r model.RepoResult, links []store.WorkspaceLink) model.RepoResult
 	}
 	r.Clients = cs
 	return r
+}
+
+// learnLinks applies a correction to the repos nobody corrected: when every
+// declaration of a client type in the workspace names the same repo, the
+// other repos that use that client (of the same package) and whose target
+// neither a person nor the code gives go there too. It is marked as
+// learned, with the repo and the person it comes from, and a declaration
+// for that repo replaces it.
+func learnLinks(repos []model.RepoResult, links []store.WorkspaceLink, allowed map[string]bool) {
+	type lesson struct {
+		to, from, by, pkg string
+		clash             bool
+	}
+	pkgOf := map[string]string{} // repo|type -> package
+	for _, r := range repos {
+		for _, c := range r.Clients {
+			pkgOf[r.Repo.Name+"|"+c.Type] = c.Package
+		}
+	}
+	learned := map[string]*lesson{}
+	for _, k := range links {
+		pkg, used := pkgOf[k.FromRepo+"|"+k.ClientType]
+		if !used || !allowed[k.ToRepo] {
+			continue // a link of a repo or to a repo this user does not see
+		}
+		l := learned[k.ClientType]
+		switch {
+		case l == nil:
+			learned[k.ClientType] = &lesson{to: k.ToRepo, from: k.FromRepo, by: k.By, pkg: pkg}
+		case l.to != k.ToRepo:
+			l.clash = true // people sent it to different repos: nothing to learn
+		}
+	}
+	for i := range repos {
+		r := &repos[i]
+		var cs []model.ExternalClient
+		for j, c := range r.Clients {
+			l := learned[c.Type]
+			if l == nil || l.clash || c.Target != "" || l.to == r.Repo.Name || l.pkg != "" && c.Package != "" && l.pkg != c.Package {
+				continue
+			}
+			if cs == nil {
+				cs = append([]model.ExternalClient(nil), r.Clients...)
+			}
+			cs[j].Target, cs[j].TargetBy, cs[j].LearnedFrom, cs[j].Suggest = l.to, l.by, l.from, nil
+		}
+		if cs != nil {
+			r.Clients = cs
+		}
+	}
 }
 
 func contains(xs []string, x string) bool {
@@ -270,6 +320,7 @@ func buildView(l *Loaded, allowed map[string]bool, links []store.WorkspaceLink) 
 	}
 	step("grafo", func() {
 		graph.SuggestTargets(res.Repos)
+		learnLinks(res.Repos, links, allowed)
 		res.Topology = graph.Build(res.Repos)
 	})
 	step("flujos", func() { res.Flows = flows.BuildWithSources(res.Repos, res.Topology, res.Sources) })
