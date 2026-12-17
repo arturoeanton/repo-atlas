@@ -2,7 +2,6 @@ package api
 
 import (
 	"fmt"
-	"github.com/arturoeanton/repo-atlas/internal/c4"
 	"html"
 	"sort"
 	"strings"
@@ -83,7 +82,11 @@ func (s *Server) export(c fiber.Ctx) error {
 			return c.SendString(inspectionMarkdown(ws.Slug, in))
 		}
 		if view == "c4" {
-			return c4Export(c, c4.Build(ws.Name, l.Result.Repos, l.Result.Topology, l.Result.Flows), ws.Slug, format)
+			m, _, err := s.c4Model(c.Context(), ws.Name, ws.ID, l)
+			if err != nil {
+				return err
+			}
+			return c4Export(c, m, ws.Slug, format)
 		}
 		switch view {
 		case "topology":

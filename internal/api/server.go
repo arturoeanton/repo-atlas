@@ -124,6 +124,7 @@ func (s *Server) App() *fiber.App {
 	ws.Get("", s.workspaceInfo)
 	ws.Get("/topology", s.topology)
 	ws.Get("/c4", s.c4)
+	ws.Put("/c4/edits", s.setC4Edit)
 	ws.Put("/links", s.setLink)
 	ws.Get("/mentions", s.mentions)
 	ws.Get("/flows", s.flowList)

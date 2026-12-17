@@ -26,6 +26,13 @@ func quote(s string) string {
 }
 
 func relText(r Rel) string {
+	if r.Declared {
+		// in every export too: it is not something the code shows
+		if r.Label != "" {
+			return r.Label + " (declarada)"
+		}
+		return "declarada"
+	}
 	if r.Label != "" {
 		return r.Label
 	}
@@ -339,6 +346,13 @@ func (v View) Graph() graph.Topology {
 		default:
 			n.Kind, sub = "repo", []string{e.Tech, e.Desc}
 		}
+		if e.CodeName != "" {
+			by := "renombrado a mano"
+			if e.EditedBy != "" {
+				by = "renombrado por " + e.EditedBy
+			}
+			sub = append(sub, by+" · en el código: "+e.CodeName)
+		}
 		var parts []string
 		for _, s := range sub {
 			if s != "" && !contains(parts, s) {
@@ -367,7 +381,11 @@ func (v View) Graph() graph.Topology {
 		if ev == nil {
 			ev = []model.Evidence{}
 		}
-		t.Edges = append(t.Edges, graph.Edge{ID: fmt.Sprintf("c4-%d", i), From: r.From, To: r.To, Kind: kind, Protocol: r.Tech, Label: relText(r), Confidence: model.ConfHigh, Evidence: ev})
+		edge := graph.Edge{ID: fmt.Sprintf("c4-%d", i), From: r.From, To: r.To, Kind: kind, Protocol: r.Tech, Label: relText(r), Confidence: model.ConfHigh, Evidence: ev}
+		if r.Declared {
+			edge.Confidence, edge.Notes = model.ConfDeclared, []string{declaredNote(r)}
+		}
+		t.Edges = append(t.Edges, edge)
 		verb := relText(r)
 		node[r.From].Outputs = append(node[r.From].Outputs, verb+" → "+label[r.To])
 		node[r.To].Inputs = append(node[r.To].Inputs, label[r.From]+": "+verb)

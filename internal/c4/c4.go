@@ -43,6 +43,10 @@ type Element struct {
 	// Unreached marks a component of the code no analyzed flow crosses: it
 	// is there, but no entry point was followed into it.
 	Unreached bool `json:"unreached,omitempty"`
+	// CodeName is the name the code gives an element a person renamed, and
+	// EditedBy who renamed it.
+	CodeName string `json:"code_name,omitempty"`
+	EditedBy string `json:"edited_by,omitempty"`
 	// Node is the topology node the element comes from (repo:…, infra:…, ext:…).
 	Node     string           `json:"node,omitempty"`
 	Evidence []model.Evidence `json:"evidence,omitempty"`
@@ -50,12 +54,15 @@ type Element struct {
 
 // Rel is an arrow between two elements.
 type Rel struct {
-	From     string           `json:"from"`
-	To       string           `json:"to"`
-	Label    string           `json:"label"`
-	Tech     string           `json:"tech,omitempty"`
-	Async    bool             `json:"async,omitempty"`
-	Evidence []model.Evidence `json:"evidence,omitempty"`
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Label string `json:"label"`
+	Tech  string `json:"tech,omitempty"`
+	Async bool   `json:"async,omitempty"`
+	// Declared marks a relation a person added: the code does not show it.
+	Declared   bool             `json:"declared,omitempty"`
+	DeclaredBy string           `json:"declared_by,omitempty"`
+	Evidence   []model.Evidence `json:"evidence,omitempty"`
 }
 
 // Model is the C4 model of a workspace.
