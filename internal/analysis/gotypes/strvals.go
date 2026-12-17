@@ -46,6 +46,10 @@ type strIndex struct {
 	params map[string][]string            // dir|recv|func -> parameter names
 	args   map[string][][]strVal          // dir|recv|func -> per parameter, the values calls pass
 	fnKey  map[string]string              // path|func|recv -> dir|recv|func
+	// pkgVals are the package variables whose value is not a literal:
+	// «var Topic = getTopic()», «var addr = os.Getenv("ADDR")».
+	pkgVals  map[string]map[string]strVal // dir -> var -> value
+	pkgCalls map[string]map[string]string // dir -> var -> function of the package it is the result of
 }
 
 func strLit(e ast.Expr) (string, bool) {
@@ -150,6 +154,7 @@ func retKey(dir, recv, fn string) string { return dir + "|" + recv + "|" + fn }
 
 func (g *Index) buildStrings(files []parsedFile) {
 	x := &g.str
+	x.pkgVals, x.pkgCalls = map[string]map[string]strVal{}, map[string]map[string]string{}
 	x.consts, x.fields = map[string]map[string]string{}, map[string]map[string][]strVal{}
 	x.locals, x.rets = map[string]map[string][]strVal{}, map[string][]strVal{}
 	x.params, x.args, x.fnKey = map[string][]string{}, map[string][][]strVal{}, map[string]string{}
@@ -193,6 +198,18 @@ func (g *Index) buildStrings(files []parsedFile) {
 									x.consts[dir] = map[string]string{}
 								}
 								x.consts[dir][n.Name] = v
+							} else if c, ok := s.Values[i].(*ast.CallExpr); ok {
+								if fn, ok := c.Fun.(*ast.Ident); ok && len(c.Args) == 0 {
+									if x.pkgCalls[dir] == nil {
+										x.pkgCalls[dir] = map[string]string{}
+									}
+									x.pkgCalls[dir][n.Name] = fn.Name
+								} else if v, ok := valOf(c, valCtx{dir: dir}); ok && v.env != "" {
+									if x.pkgVals[dir] == nil {
+										x.pkgVals[dir] = map[string]strVal{}
+									}
+									x.pkgVals[dir][n.Name] = v
+								}
 							}
 						}
 					}
@@ -438,6 +455,10 @@ func (g *Index) resolveVals(vs []strVal, key string, seen map[string]bool) []Val
 				out = append(out, Value{Lit: c + v.suffix})
 				continue
 			}
+			if pv, ok := g.pkgValue(v.dir, v.ident, seen); ok {
+				emit(v, pv)
+				continue
+			}
 			k := v.key
 			if k == "" {
 				k = key
@@ -458,6 +479,24 @@ func (g *Index) resolveVals(vs []strVal, key string, seen map[string]bool) []Val
 		}
 	}
 	return out
+}
+
+// pkgValue is what a package variable holds when it is not a literal: the
+// environment variable it is read from, or what the function that
+// initializes it returns.
+func (g *Index) pkgValue(dir, name string, seen map[string]bool) ([]Value, bool) {
+	if v, ok := g.str.pkgVals[dir][name]; ok {
+		return g.resolveVals([]strVal{v}, "", seen), true
+	}
+	if fn, ok := g.str.pkgCalls[dir][name]; ok {
+		id := "p:" + dir + "." + name
+		if seen[id] {
+			return nil, true
+		}
+		seen[id] = true
+		return g.resolveVals(g.str.rets[retKey(dir, "", fn)], "", seen), true
+	}
+	return nil, false
 }
 
 // Strings lists the string literals the code assigns to the expression expr
@@ -505,6 +544,9 @@ func (g *Index) Values(p, fn, recv, expr string) []Value {
 			}
 			if c, ok := g.str.consts[d][last]; ok {
 				return []Value{{Lit: c}}
+			}
+			if pv, ok := g.pkgValue(d, last, map[string]bool{}); ok {
+				return pv
 			}
 		}
 		return nil

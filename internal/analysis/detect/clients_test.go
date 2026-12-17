@@ -143,3 +143,71 @@ model User { id Int @id }
 		t.Fatal("no data access found")
 	}
 }
+
+// The topic of a Kafka message in Go is a field of the message, the writer
+// or the reader; its value is followed.
+func TestGoKafkaLiterals(t *testing.T) {
+	r := runSrc(t, map[string]string{
+		"checkout/kafka/producer.go": `package kafka
+
+import (
+	"os"
+
+	"github.com/IBM/sarama"
+)
+
+var Topic = getTopic()
+
+func getTopic() string {
+	if topic := os.Getenv("KAFKA_TOPIC"); topic != "" {
+		return topic
+	}
+	return "orders"
+}
+
+func New() sarama.AsyncProducer { return nil }
+`,
+		"checkout/main.go": `package main
+
+import (
+	"example.com/shop/checkout/kafka"
+	"github.com/IBM/sarama"
+)
+
+func send(p sarama.AsyncProducer, body []byte) {
+	msg := sarama.ProducerMessage{
+		Topic: kafka.Topic,
+		Value: sarama.ByteEncoder(body),
+	}
+	p.Input() <- &msg
+}
+`,
+		"billing/main.go": `package main
+
+import kafka "github.com/segmentio/kafka-go"
+
+func run() {
+	r := kafka.NewReader(kafka.ReaderConfig{Brokers: []string{"k:9092"}, Topic: "orders", GroupID: "billing"})
+	w := &kafka.Writer{Addr: kafka.TCP("k:9092"), Topic: "invoices"}
+	_, _ = r, w
+}
+`,
+	})
+	var got []string
+	for _, o := range r.Outbounds {
+		if o.Kind == model.OutProduce {
+			got = append(got, "publica "+o.Broker+" "+o.Topic+" @"+o.Evidence.Path)
+		}
+	}
+	for _, e := range r.Entries {
+		if e.Kind == model.EntryConsumer {
+			got = append(got, "consume "+e.Broker+" "+e.Topic+" @"+e.Evidence.Path)
+		}
+	}
+	sort.Strings(got)
+	wantExactly(t, got,
+		"publica kafka orders @checkout/main.go",
+		"publica kafka invoices @billing/main.go",
+		"consume kafka orders @billing/main.go",
+	)
+}

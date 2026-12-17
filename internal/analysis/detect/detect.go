@@ -166,6 +166,7 @@ func Run(in Input) Result {
 	d.outbounds()
 	d.csClientHosts()
 	d.declaredEnv()
+	d.goMessages()
 	d.statusCodes()
 	sort.SliceStable(d.out.Entries, func(i, j int) bool {
 		a, b := d.out.Entries[i], d.out.Entries[j]
