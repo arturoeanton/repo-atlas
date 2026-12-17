@@ -23,10 +23,10 @@ export function AISettingsProvider({ children }: { children: ReactNode }) {
 
 export const useOpenAISettings = () => useContext(Ctx)
 
-/** Order of the picker: the organization's own provider, subscriptions, then local, then API keys. */
-const PICK: AIProviderName[] = ['openai', 'codex', 'agy', 'ollama', 'lmstudio', 'anthropic']
+/** Order of the picker: subscriptions, then local, then API keys, then the organization's own provider. */
+const PICK: AIProviderName[] = ['codex', 'agy', 'ollama', 'lmstudio', 'anthropic', 'openai']
 const META: Record<AIProviderName, { title: string; desc: string }> = {
-  openai: { title: 'IA de tu organización', desc: 'Un servicio propio compatible con la API de OpenAI' },
+  openai: { title: 'OpenAI Connector', desc: 'La IA de tu organización u otro servicio compatible con OpenAI' },
   codex: { title: 'ChatGPT', desc: 'Tu suscripción de ChatGPT, vía Codex CLI' },
   agy: { title: 'Antigravity', desc: 'Tu cuenta de Google (Gemini)' },
   ollama: { title: 'Ollama', desc: 'Ollama Cloud o un servidor propio' },
@@ -138,9 +138,9 @@ function AISettingsModal({ onClose }: { onClose: () => void }) {
                     </button>
                   )
                 })}
-                <button type="button" role="radio" aria-checked={!chosen} disabled={ro} className="ais-tile ais-off" onClick={() => pick(null)}>
-                  <b>Sin IA</b>
-                  <span>El análisis funciona igual</span>
+                {/* Turning the AI off is a choice of the same group, kept small below the providers. */}
+                <button type="button" role="radio" aria-checked={!chosen} disabled={ro} className="ais-off" title="El análisis funciona igual sin IA" onClick={() => pick(null)}>
+                  Sin IA
                 </button>
               </div>
 
@@ -362,9 +362,16 @@ function TypedModelField({ provider, value, onChange, wire, ro, ready }: {
     try {
       const r = await listAIModels(provider, wireRef.current)
       setModels(r.models ?? [])
-      setNote(r.error ? r.error : r.models?.length ? `${r.models.length} ${r.models.length === 1 ? 'modelo sugerido' : 'modelos sugeridos'}` : 'El servicio no publica su lista: escribe el nombre del modelo.')
+      setNote(r.error ? r.error : r.models?.length ? `${r.models.length} ${r.models.length === 1 ? 'modelo disponible' : 'modelos disponibles'}` : 'El servicio no publica su lista: escribe el nombre del modelo.')
     } catch (e) { setModels([]); setNote(errorMessage(e)) }
   }, [provider])
+  // An address already there (saved, or from the server) lists its models on opening; while it is being typed, the button does.
+  const opened = useRef(false)
+  useEffect(() => {
+    if (opened.current) return
+    opened.current = true
+    if (ready && !ro) void load()
+  }, [ready, ro, load])
   const id = `ais-model-${provider}`
   return (
     <div className="ais-field">

@@ -19,7 +19,8 @@ type gateway struct {
 	auth     []string
 	models   []string // nil: the server does not publish /models
 	key      string
-	noMaxTok bool
+	noMaxTok bool // rejects max_tokens and temperature, like some models
+	cutShort bool // a limited answer comes without choices
 	lastBody map[string]any
 }
 
@@ -49,9 +50,15 @@ func (g *gateway) serve(t *testing.T) *httptest.Server {
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			g.lastBody = body
-			if _, has := body["max_tokens"]; has && g.noMaxTok {
-				w.WriteHeader(http.StatusBadRequest)
-				_, _ = w.Write([]byte(`{"error":{"message":"Unsupported parameter: max_tokens"}}`))
+			for _, k := range []string{"max_tokens", "temperature"} {
+				if _, has := body[k]; has && g.noMaxTok {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":{"message":"Unsupported parameter: '` + k + `' is not supported with this model.","code":"invalid_request_body"}}`))
+					return
+				}
+			}
+			if n, _ := body["max_tokens"].(float64); n > 0 && g.cutShort {
+				_, _ = w.Write([]byte(`{"choices":[],"usage":{"completion_tokens":1}}`))
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]string{"role": "assistant", "content": "OK"}}}})
@@ -207,4 +214,62 @@ func TestOpenAILive(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("model %s answered %s", p.Model(), raw)
+}
+
+// What real servers send: content in parts, a stream nobody asked for, an
+// error with status 200, a web page behind a wrong address.
+func TestParseCompletionShapes(t *testing.T) {
+	ok := map[string]string{
+		"string":  `{"choices":[{"message":{"role":"assistant","content":"OK"}}]}`,
+		"parts":   `{"choices":[{"message":{"role":"assistant","content":[{"type":"text","text":"O"},{"type":"text","text":"K"}]}}]}`,
+		"legacy":  `{"choices":[{"text":"OK"}]}`,
+		"stream":  "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"O\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"K\"}}]}\n\ndata: [DONE]\n",
+		"null+ok": `{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"1","type":"function","function":{"name":"OK","arguments":"{}"}}]}}]}`,
+	}
+	for name, body := range ok {
+		m, err := parseCompletion([]byte(body), "application/json")
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if m.Content != "OK" && (len(m.ToolCalls) != 1 || m.ToolCalls[0].Function.Name != "OK") {
+			t.Errorf("%s: %+v", name, m)
+		}
+	}
+	// Tool calls arrive in pieces in a stream.
+	m, err := parseCompletion([]byte("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"buscar\",\"arguments\":\"{\\\"q\\\":\"}}]}}]}\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"x\\\"}\"}}]}}]}\n"), "text/event-stream")
+	if err != nil || len(m.ToolCalls) != 1 || m.ToolCalls[0].ID != "c1" || m.ToolCalls[0].Function.Arguments != `{"q":"x"}` {
+		t.Errorf("stream tool call: %+v %v", m, err)
+	}
+	bad := map[string][2]string{
+		"html":       {`<!doctype html><html><body>Login</body></html>`, "página web"},
+		"error 200":  {`{"error":{"message":"model not allowed for this team"}}`, "model not allowed for this team"},
+		"other api":  {`{"output":[{"content":"x"}]}`, "sin «choices»"},
+		"empty body": {``, "cuerpo vacío"},
+	}
+	for name, c := range bad {
+		if _, err := parseCompletion([]byte(c[0]), ""); err == nil || !strings.Contains(err.Error(), c[1]) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A model that takes neither temperature nor max_tokens still answers: the
+// parameters the server names are left out. And a check cut by its limit
+// (no choices) is an answer from the server.
+func TestOpenAIDropsUnsupportedParameters(t *testing.T) {
+	g := &gateway{noMaxTok: true, models: []string{"luna"}}
+	srv := g.serve(t)
+	p := NewOpenAI(Config{OpenAIURL: srv.URL + "/v1", OpenAIModel: "luna"})
+	m, err := p.complete(context.Background(), map[string]any{"messages": []oaiMsg{{Role: "user", Content: "hola"}}, "temperature": 0.2, "max_tokens": 100})
+	if err != nil || m.Content != "OK" {
+		t.Fatalf("%+v %v", m, err)
+	}
+	if _, has := g.lastBody["temperature"]; has {
+		t.Error("temperature was sent again")
+	}
+	g2 := &gateway{cutShort: true, models: []string{"m"}}
+	if err := NewOpenAI(Config{OpenAIURL: g2.serve(t).URL + "/v1", OpenAIModel: "m"}).Check(context.Background()); err != nil {
+		t.Errorf("check: %v", err)
+	}
 }

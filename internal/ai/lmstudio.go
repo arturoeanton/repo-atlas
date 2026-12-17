@@ -116,15 +116,10 @@ func (l *LMStudio) Check(ctx context.Context) error {
 	if l.kind == "lmstudio" || l.kind == "ollama" && !IsOllamaCloud(l.url) || fresh {
 		return nil
 	}
-	if _, err := l.complete(ctx, map[string]any{"messages": []oaiMsg{{Role: "user", Content: "OK"}}, "max_tokens": 1}); err != nil {
-		// Some servers reject «max_tokens» (newer models take
-		// max_completion_tokens): the question is whether it answers.
-		if l.kind != "openai" || !strings.Contains(err.Error(), "HTTP 400") {
-			return err
-		}
-		if _, err := l.complete(ctx, map[string]any{"messages": []oaiMsg{{Role: "user", Content: "OK"}}}); err != nil {
-			return err
-		}
+	// An answer cut by the limit may come without choices: the server
+	// answered, which is what is asked here.
+	if _, err := l.complete(ctx, map[string]any{"messages": []oaiMsg{{Role: "user", Content: "OK"}}, "max_tokens": 16}); err != nil && !errors.Is(err, errNoChoices) {
+		return err
 	}
 	l.mu.Lock()
 	l.keyOK = time.Now().Add(10 * time.Minute)
@@ -337,35 +332,219 @@ func (l *LMStudio) complete(ctx context.Context, body map[string]any) (oaiMsg, e
 		}
 	}
 	body["model"] = l.Model()
+	if l.kind == "openai" {
+		body["stream"] = false // some gateways stream unless told not to
+	}
+	var data []byte
+	var contentType string
+	for try := 0; ; try++ {
+		status, d, ct, err := l.post(ctx, body)
+		if err != nil {
+			return oaiMsg{}, err
+		}
+		if status == http.StatusOK {
+			data, contentType = d, ct
+			break
+		}
+		// A model may not take a parameter the others do (temperature,
+		// max_tokens…): the server names it, and the request goes without.
+		if p := unsupportedParam(body, d); status == http.StatusBadRequest && p != "" && try < 4 {
+			delete(body, p)
+			continue
+		}
+		return oaiMsg{}, fmt.Errorf("%s HTTP %d: %s", l.label(), status, trunc(firstLine(string(d)), 300))
+	}
+	m, err := parseCompletion(data, contentType)
+	if err != nil {
+		return oaiMsg{}, fmt.Errorf("%s %w", l.label(), err)
+	}
+	m.Content = stripThinking(m.Content)
+	return m, nil
+}
+
+// post sends one chat request and returns the status and the body.
+func (l *LMStudio) post(ctx context.Context, body map[string]any) (int, []byte, string, error) {
 	b, _ := json.Marshal(body)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, l.url+l.v1+"/chat/completions", bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	l.auth(req)
 	resp, err := l.http.Do(req)
 	if err != nil {
-		return oaiMsg{}, fmt.Errorf("%s: %w", l.label(), err)
+		return 0, nil, "", fmt.Errorf("%s: %w", l.label(), err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return oaiMsg{}, fmt.Errorf("%s rechazó la clave (HTTP %d)", l.label(), resp.StatusCode)
+		return 0, nil, "", fmt.Errorf("%s rechazó la clave (HTTP %d)", l.label(), resp.StatusCode)
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
-		return oaiMsg{}, fmt.Errorf("%s: límite de uso alcanzado, prueba más tarde", l.label())
+		return 0, nil, "", fmt.Errorf("%s: límite de uso alcanzado, prueba más tarde", l.label())
 	}
-	if resp.StatusCode != http.StatusOK {
-		return oaiMsg{}, fmt.Errorf("%s HTTP %d: %s", l.label(), resp.StatusCode, trunc(firstLine(string(data)), 300))
+	return resp.StatusCode, data, resp.Header.Get("Content-Type"), nil
+}
+
+// unsupportedParam: the optional parameter of the request a 400 names.
+func unsupportedParam(body map[string]any, resp []byte) string {
+	text := strings.ToLower(string(resp))
+	if !strings.Contains(text, "unsupported") && !strings.Contains(text, "not supported") && !strings.Contains(text, "unknown parameter") && !strings.Contains(text, "unrecognized") && !strings.Contains(text, "not allowed") {
+		return ""
+	}
+	for k := range body {
+		if k == "model" || k == "messages" || k == "tools" {
+			continue
+		}
+		if strings.Contains(text, "'"+k+"'") || strings.Contains(text, `\"`+k+`\"`) || strings.Contains(text, "`"+k+"`") || strings.Contains(text, " "+k+" ") {
+			return k
+		}
+	}
+	return ""
+}
+
+// errNoChoices: the server answered a completion with no choice in it.
+var errNoChoices = errors.New("respondió sin texto")
+
+// parseCompletion reads a chat completion as the servers that speak the
+// OpenAI API actually send it: the content as a string or as a list of
+// parts, an event stream from a gateway that streams whatever it is asked,
+// or an error with status 200. What cannot be read is said with what came.
+func parseCompletion(data []byte, contentType string) (oaiMsg, error) {
+	body := bytes.TrimSpace(data)
+	if bytes.HasPrefix(body, []byte("data:")) || strings.Contains(contentType, "event-stream") {
+		return parseStream(body)
+	}
+	if len(body) == 0 {
+		return oaiMsg{}, errors.New("respondió sin contenido (HTTP 200 y cuerpo vacío): revisa la dirección base")
+	}
+	type rawMsg struct {
+		Role      string          `json:"role"`
+		Content   json.RawMessage `json:"content"`
+		Reasoning string          `json:"reasoning_content"`
+		ToolCalls []oaiToolCall   `json:"tool_calls"`
 	}
 	var out struct {
 		Choices []struct {
-			Message oaiMsg `json:"message"`
+			Message rawMsg `json:"message"`
+			Text    string `json:"text"`
 		} `json:"choices"`
+		Error json.RawMessage `json:"error"`
 	}
-	if err := json.Unmarshal(data, &out); err != nil || len(out.Choices) == 0 {
-		return oaiMsg{}, fmt.Errorf("%s devolvió una respuesta vacía", l.label())
+	if err := json.Unmarshal(body, &out); err != nil {
+		if bytes.HasPrefix(body, []byte("<")) || strings.Contains(contentType, "html") {
+			return oaiMsg{}, errors.New("respondió una página web, no la API de chat: revisa la dirección base (suele terminar en /v1)")
+		}
+		return oaiMsg{}, fmt.Errorf("respondió algo que no es la API de chat de OpenAI: %s", trunc(firstLine(string(body)), 200))
 	}
-	m := out.Choices[0].Message
-	m.Content = stripThinking(m.Content)
+	if len(out.Choices) == 0 {
+		if e := errorText(out.Error); e != "" {
+			return oaiMsg{}, fmt.Errorf("devolvió un error: %s", trunc(e, 300))
+		}
+		if bytes.Contains(body, []byte(`"choices"`)) {
+			return oaiMsg{}, fmt.Errorf("%w (el modelo no devolvió ninguna opción)", errNoChoices)
+		}
+		return oaiMsg{}, fmt.Errorf("respondió sin «choices» (¿la dirección base es la de la API de chat?): %s", trunc(firstLine(string(body)), 200))
+	}
+	c := out.Choices[0]
+	m := oaiMsg{Role: c.Message.Role, Content: contentText(c.Message.Content), ToolCalls: c.Message.ToolCalls}
+	if m.Content == "" {
+		m.Content = c.Text
+	}
+	if m.Role == "" {
+		m.Role = "assistant"
+	}
+	return m, nil
+}
+
+// contentText: «content» is a string, or a list of parts with text.
+func contentText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var parts []struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &parts) != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range parts {
+		b.WriteString(p.Text)
+	}
+	return b.String()
+}
+
+// errorText: {"error":{"message":…}} or {"error":"…"}.
+func errorText(raw json.RawMessage) string {
+	var o struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(raw, &o) == nil && o.Message != "" {
+		return o.Message
+	}
+	var s string
+	_ = json.Unmarshal(raw, &s)
+	return s
+}
+
+// parseStream joins the deltas of a server-sent event stream.
+func parseStream(body []byte) (oaiMsg, error) {
+	m := oaiMsg{Role: "assistant"}
+	var text strings.Builder
+	calls := map[int]*oaiToolCall{}
+	var order []int
+	seen := false
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		line = strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if line == "" || line == "[DONE]" {
+			continue
+		}
+		var ev struct {
+			Choices []struct {
+				Delta struct {
+					Content   json.RawMessage `json:"content"`
+					ToolCalls []struct {
+						Index int `json:"index"`
+						oaiToolCall
+					} `json:"tool_calls"`
+				} `json:"delta"`
+			} `json:"choices"`
+			Error json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal([]byte(line), &ev) != nil {
+			continue
+		}
+		if e := errorText(ev.Error); e != "" {
+			return oaiMsg{}, fmt.Errorf("devolvió un error: %s", trunc(e, 300))
+		}
+		for _, c := range ev.Choices {
+			seen = true
+			text.WriteString(contentText(c.Delta.Content))
+			for _, tc := range c.Delta.ToolCalls {
+				cur, ok := calls[tc.Index]
+				if !ok {
+					cur = &oaiToolCall{Type: "function"}
+					calls[tc.Index] = cur
+					order = append(order, tc.Index)
+				}
+				if tc.ID != "" {
+					cur.ID = tc.ID
+				}
+				cur.Function.Name += tc.Function.Name
+				cur.Function.Arguments += tc.Function.Arguments
+			}
+		}
+	}
+	if !seen {
+		return oaiMsg{}, errors.New("devolvió una respuesta vacía")
+	}
+	m.Content = text.String()
+	for _, i := range order {
+		m.ToolCalls = append(m.ToolCalls, *calls[i])
+	}
 	return m, nil
 }
 
