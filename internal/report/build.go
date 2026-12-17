@@ -695,7 +695,7 @@ func flowDetail(in Input, f flows.Flow) []Block {
 	for _, p := range f.Participants {
 		label[p.ID] = p.Label
 	}
-	kinds := map[string]string{flows.StepCall: "llamada", flows.StepReturn: "respuesta", flows.StepEvent: "evento"}
+	kinds := map[string]string{flows.StepCall: "llamada", flows.StepReturn: "respuesta", flows.StepEvent: "evento", flows.StepError: "error"}
 	tb := &Table{Head: []string{"#", "Desde → hacia", "Acción", "Tipo", "Confianza", "Evidencia"}, Compact: true}
 	for i, st := range f.Steps {
 		if i == maxFlowSteps {

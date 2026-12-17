@@ -38,7 +38,7 @@ func repoOf(t *testing.T, name string, files map[string]string) (model.RepoResul
 	}
 	cfg := model.Config{Infra: []model.InfraRef{{Kind: "postgres"}}}
 	d := detect.Run(detect.Input{Repo: name, Facts: facts, Config: cfg, Sources: src})
-	r := model.RepoResult{Repo: model.RepoRef{Name: name}, Facts: facts, Config: cfg, Entries: d.Entries, Outbounds: d.Outbounds, StatusCodes: d.StatusCodes}
+	r := model.RepoResult{Repo: model.RepoRef{Name: name}, Facts: facts, Config: cfg, Entries: d.Entries, Outbounds: d.Outbounds, StatusCodes: d.StatusCodes, Exits: d.Exits}
 	r.Type.Kind = model.KindService
 	return r, src
 }

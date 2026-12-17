@@ -732,7 +732,7 @@ func (b *builder) components(fl []flows.Flow) {
 	}
 	for _, f := range fl {
 		for _, s := range f.Steps {
-			if s.Kind == flows.StepReturn || !keep[s.From] {
+			if flows.IsAnswer(s.Kind) || !keep[s.From] {
 				continue
 			}
 			c := home[s.From]

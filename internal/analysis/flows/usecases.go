@@ -108,7 +108,7 @@ func stepsOf(f Flow, ix *index, findings map[string][]model.Finding) []UseCaseSt
 	}
 	seen := map[string]bool{}
 	for _, s := range f.Steps {
-		if s.Kind == StepReturn {
+		if IsAnswer(s.Kind) {
 			continue
 		}
 		p := s.To

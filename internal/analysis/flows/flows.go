@@ -35,7 +35,29 @@ const (
 	StepCall   = "call"
 	StepReturn = "return"
 	StepEvent  = "event"
+	// StepError is an error response of the entry: an alternative ending
+	// of the flow, with the branch that leads to it.
+	StepError = "error"
 )
+
+// maxExits caps the error endings shown in a flow.
+const maxExits = 5
+
+// IsAnswer reports whether a step goes back to the caller (the response or
+// an error ending) instead of calling something.
+func IsAnswer(kind string) bool { return kind == StepReturn || kind == StepError }
+
+// Body counts the steps of a flow that do something: its error endings
+// are not part of what it calls.
+func Body(steps []Step) int {
+	n := 0
+	for _, s := range steps {
+		if s.Kind != StepError {
+			n++
+		}
+	}
+	return n
+}
 
 // Participant is a lifeline of the sequence diagram. Kind is repo, infra,
 // component (a class or file of a repo), ext (an API outside the workspace)
@@ -1057,7 +1079,7 @@ func BuildWithSources(repos []model.RepoResult, topo graph.Topology, src map[str
 		if nodes(a) != nodes(b) {
 			return nodes(a) > nodes(b)
 		}
-		return len(a.Steps) > len(b.Steps)
+		return Body(a.Steps) > Body(b.Steps)
 	}
 	best := -1
 	for i, f := range flows {
@@ -1140,6 +1162,22 @@ func buildFlow(ix *index, e model.Entry) built {
 		steps, funcs = b.collapse()
 	} else {
 		steps = append(b.trigger(e, entryNode), steps...)
+	}
+	// Error endings of an HTTP entry: the handler answers its caller with
+	// the code, under the branch the code is written in.
+	if e.Kind == model.EntryHTTP && len(steps) > 0 && steps[0].Kind == StepCall {
+		exits := ix.repos[e.Repo].Exits[e.HandlerFunc]
+		if len(exits) > maxExits {
+			exits = exits[:maxExits]
+		}
+		for _, x := range exits {
+			label := fmt.Sprintf("%d %s", x.Code, http.StatusText(x.Code))
+			if x.When != "" {
+				label += " · " + x.When
+			}
+			steps = append(steps, Step{From: steps[0].To, To: steps[0].From, Label: label, Kind: StepError, Confidence: model.ConfHigh,
+				Evidence: model.Evidence{Repo: e.Repo, Path: e.Evidence.Path, Line: x.Line, Snippet: ix.snippetAt(e.Repo, e.Evidence.Path, x.Line)}})
+		}
 	}
 	minConf := ""
 	for i := range steps {

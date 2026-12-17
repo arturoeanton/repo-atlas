@@ -15,9 +15,9 @@ const TOP = 24
 const FIRST = 128
 const ROW = 60
 
-const COLORS = { call: '#6B7380', return: '#6B7380', event: '#2F5BEA' } as const
-const LABEL_COLORS = { call: 'var(--text)', return: 'var(--text-2)', event: 'var(--accent)' } as const
-const VERB = { call: 'llama a', return: 'responde a', event: 'envía un evento a' } as const
+const COLORS = { call: '#6B7380', return: '#6B7380', event: '#2F5BEA', error: '#B42318' } as const
+const LABEL_COLORS = { call: 'var(--text)', return: 'var(--text-2)', event: 'var(--accent)', error: '#B42318' } as const
+const VERB = { call: 'llama a', return: 'responde a', event: 'envía un evento a', error: 'responde con error a' } as const
 
 export const cx = (i: number) => PAD + BOX_W / 2 + COL * i
 export const stepY = (k: number) => FIRST + k * ROW
@@ -49,6 +49,7 @@ export function SequenceDiagram({ flow, findings, selected, onSelect }: Props) {
   const parts = flow.participants ?? []
   const steps = flow.steps ?? []
   const index = new Map(parts.map((p, i) => [p.id, i]))
+  const firstError = steps.findIndex((s) => s.kind === 'error')
   const byId = new Map(parts.map((p) => [p.id, p]))
   const width = PAD * 2 + BOX_W + COL * Math.max(0, parts.length - 1)
   const height = FIRST + Math.max(0, steps.length - 1) * ROW + 52
@@ -63,14 +64,16 @@ export function SequenceDiagram({ flow, findings, selected, onSelect }: Props) {
     const mid = (cx(a) + cx(b)) / 2
     if (mid < box.scrollLeft + 60 || mid > box.scrollLeft + box.clientWidth - 60) box.scrollLeft = Math.max(0, mid - box.clientWidth / 2)
   }, [selected, flow.id])
-  const summary = `Diagrama de secuencia de ${flow.name}: ${steps.length} ${steps.length === 1 ? 'paso' : 'pasos'} entre ${parts.map((p) => p.label).join(', ')}`
+  const errors = steps.filter((s) => s.kind === 'error').length
+  const body = steps.length - errors
+  const summary = `Diagrama de secuencia de ${flow.name}: ${body} ${body === 1 ? 'paso' : 'pasos'}${errors ? ` y ${errors} ${errors === 1 ? 'final de error' : 'finales de error'}` : ''} entre ${parts.map((p) => p.label).join(', ')}`
 
   return (
     <div ref={ref} style={{ position: 'relative', width, height }}>
       <svg role="img" aria-label={summary} width={width} height={height} style={{ position: 'absolute', inset: 0, overflow: 'visible' }}>
         <title>{summary}</title>
         <defs>
-          {(['call', 'return', 'event'] as const).map((k) => (
+          {(['call', 'return', 'event', 'error'] as const).map((k) => (
             <marker key={k} id={`seq-head-${k}`} orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible" markerUnits="strokeWidth">
               <path d="M0 0 L4 2 L0 4 Z" fill={COLORS[k]} />
             </marker>
@@ -89,6 +92,13 @@ export function SequenceDiagram({ flow, findings, selected, onSelect }: Props) {
               stroke={role === 'source' ? 'var(--accent)' : role === 'affected' ? '#D9822B' : '#C3CAD4'} strokeWidth={1.5} strokeDasharray="4 6" />
           )
         })}
+        {firstError >= 0 && (
+          // The error endings are alternatives to the flow above, not what happens after it.
+          <g aria-hidden="true">
+            <path d={`M ${PAD} ${stepY(firstError) - ROW / 2} H ${width - PAD}`} stroke="#E4B4AE" strokeWidth={1} strokeDasharray="2 5" />
+            <text x={PAD} y={stepY(firstError) - ROW / 2 - 6} fontSize={11} fill="#B42318" style={{ letterSpacing: '0.04em' }}>FINALES DE ERROR · ALTERNATIVAS</text>
+          </g>
+        )}
         {steps.map((s, k) => {
           const a = index.get(s.from)
           const b = index.get(s.to)
@@ -97,7 +107,7 @@ export function SequenceDiagram({ flow, findings, selected, onSelect }: Props) {
           const sel = s.n === selected
           const color = sel ? 'var(--accent)' : COLORS[s.kind] ?? COLORS.call
           const head = sel ? 'url(#seq-head-sel)' : `url(#seq-head-${s.kind in COLORS ? s.kind : 'call'})`
-          const dash = s.kind === 'return' ? '6 6' : undefined
+          const dash = s.kind === 'return' || s.kind === 'error' ? '6 6' : undefined
           let d: string
           if (a === b) {
             const x = cx(a)

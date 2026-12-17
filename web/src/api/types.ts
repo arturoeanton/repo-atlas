@@ -65,7 +65,7 @@ export interface URLsAIStatus {
   gaps: number; calls: number; sample?: { repo: string; path: string; line: number; why: string }[]
   ai?: { provider: string; model?: string; generated_at: string; added: number; rejected: number }
 }
-export interface FlowStep { n: number; from: string; to: string; label: string; kind: 'call' | 'return' | 'event'; handler?: string; confidence: string; evidence: Evidence }
+export interface FlowStep { n: number; from: string; to: string; label: string; kind: 'call' | 'return' | 'event' | 'error'; handler?: string; confidence: string; evidence: Evidence }
 export interface Flow {
   id: string; name: string; detected_name: string; entry_id: string; kind: string; trigger: string; repos: string[]; infra: string[]
   participants: Participant[]; steps: FlowStep[]; functions: Record<string, string[]>; confidence: string; critical: boolean

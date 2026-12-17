@@ -175,7 +175,7 @@ func (s *Server) flowList(c fiber.Ctx) error {
 	names := flowNames(s.aiTheory(c.Context(), w))
 	out := []fiber.Map{}
 	for _, f := range w.Loaded.Result.Flows {
-		out = append(out, fiber.Map{"id": f.ID, "name": orStr(names[f.ID], f.Name), "detected_name": f.DetectedName, "ai_named": names[f.ID] != "", "trigger": f.Trigger, "kind": f.Kind, "repos": f.Repos, "steps": len(f.Steps), "critical": f.Critical, "confidence": f.Confidence,
+		out = append(out, fiber.Map{"id": f.ID, "name": orStr(names[f.ID], f.Name), "detected_name": f.DetectedName, "ai_named": names[f.ID] != "", "trigger": f.Trigger, "kind": f.Kind, "repos": f.Repos, "steps": flows.Body(f.Steps), "critical": f.Critical, "confidence": f.Confidence,
 			"method": f.Method, "route": f.Route, "repo": f.Repo, "framework": f.Framework, "handler": f.Handler, "group": f.Group, "file": f.File, "cross_repo": f.CrossRepo, "internal": f.Internal})
 	}
 	return c.JSON(out)

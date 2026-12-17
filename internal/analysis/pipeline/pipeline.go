@@ -266,6 +266,7 @@ func Finish(ctx context.Context, p *partial, protos detect.ProtoIndex, opts Opti
 	guard(&notes, name+": detección", func() {
 		d := detect.Run(detect.Input{Repo: name, Facts: r.Facts, Config: r.Config, Inv: r.Inventory, Protos: protos, Sources: p.sources, CS: cs})
 		r.Entries, r.Outbounds, r.StatusCodes, r.DBVia, r.Clients, r.Dispatches = d.Entries, d.Outbounds, d.StatusCodes, d.DBVia, d.Clients, d.Dispatches
+		r.Exits = d.Exits
 		r.Entries = detect.BindInlineHandlers(&r.Facts, r.Entries)
 	})
 	guard(&notes, name+": tipo de repo", func() { r.Type = repotype.Classify(r.Inventory, p.sources, r.Entries) })
