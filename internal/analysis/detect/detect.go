@@ -169,6 +169,7 @@ func Run(in Input) Result {
 	d.jsClients()
 	d.javaInjectedStubs()
 	d.outbounds()
+	d.csContainers()
 	d.csClientHosts()
 	d.declaredEnv()
 	d.goMessages()
