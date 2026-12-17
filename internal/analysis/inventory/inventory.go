@@ -70,14 +70,14 @@ var langByExt = map[string]string{
 	".go": "Go", ".java": "Java", ".kt": "Kotlin", ".kts": "Kotlin", ".scala": "Scala", ".cs": "C#", ".fs": "F#",
 	".py": "Python", ".ts": "TypeScript", ".tsx": "TypeScript", ".mts": "TypeScript", ".cts": "TypeScript",
 	".js": "JavaScript", ".jsx": "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript",
-	".proto": "Protobuf", ".rb": "Ruby", ".php": "PHP", ".rs": "Rust", ".swift": "Swift",
+	".dart": "Dart", ".proto": "Protobuf", ".rb": "Ruby", ".php": "PHP", ".rs": "Rust", ".swift": "Swift",
 	".c": "C", ".h": "C", ".cpp": "C++", ".cc": "C++", ".hpp": "C++", ".sql": "SQL", ".sh": "Shell",
 }
 
 // LangColor is used by the UI legend; kept here so the backend can export SVG.
 var LangColor = map[string]string{
 	"Go": "#00A3CC", "TypeScript": "#C9930A", "JavaScript": "#C9930A", "C#": "#6E4BD8", "Java": "#D9822B",
-	"Kotlin": "#D9822B", "Python": "#3572A5", "Protobuf": "#64748B",
+	"Kotlin": "#D9822B", "Python": "#3572A5", "Protobuf": "#64748B", "Dart": "#0F8FCF",
 }
 
 // File is a walked file.
@@ -340,6 +340,8 @@ func CountLines(b []byte) int {
 	}
 	return n
 }
+
+var flutterDepRe = regexp.MustCompile(`(?m)^\s+sdk:\s*flutter\s*$`)
 
 var manifestNames = map[string]bool{
 	"go.mod": true, "go.work": true, "package.json": true, "pnpm-workspace.yaml": true, "turbo.json": true,
@@ -615,6 +617,11 @@ func detectFrameworks(src map[string][]byte) ([]string, string) {
 			}
 			if m := pyVerRe.FindStringSubmatch(s); m != nil && runtime == "" {
 				runtime = "Python " + m[1]
+			}
+		case base == "pubspec.yaml":
+			// An app of Flutter depends on the SDK («sdk: flutter»).
+			if flutterDepRe.MatchString(s) {
+				add("Flutter")
 			}
 		case base == "package.json":
 			if m := nextVerRe.FindStringSubmatch(s); m != nil {

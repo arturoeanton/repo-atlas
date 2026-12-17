@@ -109,7 +109,7 @@ func classifyRest(inv model.Inventory, entries []model.Entry) model.RepoType {
 		return model.RepoType{Kind: model.KindService, Reason: "expone rutas, servicios gRPC, consumidores o crons"}
 	}
 	for _, fw := range inv.Frameworks {
-		for _, x := range []string{"React", "Vue", "Angular", "Next.js"} {
+		for _, x := range []string{"React", "Vue", "Angular", "Next.js", "Flutter"} {
 			if strings.HasPrefix(fw, x) {
 				return model.RepoType{Kind: model.KindFrontend, Reason: "usa " + fw + " y no expone entradas de backend"}
 			}

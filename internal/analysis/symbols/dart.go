@@ -502,8 +502,11 @@ func (e *extractor) dartConst(n *sitter.Node) {
 	var val []*sitter.Node
 	if n.Kind() == "initialized_variable_definition" {
 		name = e.text(n.ChildByFieldName("name"))
-		if v := n.ChildByFieldName("value"); v != nil {
-			val = []*sitter.Node{v}
+		// The value is a primary and its selectors, each under the field.
+		for i := uint(0); i < n.ChildCount(); i++ {
+			if ch := n.Child(i); ch != nil && ch.IsNamed() && n.FieldNameForChild(uint32(i)) == "value" {
+				val = append(val, ch)
+			}
 		}
 	} else {
 		for _, ch := range dartNamed(n) {
@@ -532,6 +535,24 @@ func (e *extractor) dartConst(n *sitter.Node) {
 		c.Kind, c.Value = "template", v
 	case "call":
 		callee := dartCalleeNoise.Replace(a.Value)
+		if strings.HasPrefix(callee, "Uri.parse(") && len(a.Parts) > 0 {
+			// «final url = Uri.parse('$base/users')»: the address it holds.
+			switch p := a.Parts[0]; p.Kind {
+			case "string":
+				c.Kind, c.Value = "string", p.Value
+			case "template":
+				c.Kind, c.Value = "template", p.Value
+			case "concat":
+				v, ok := e.dartTemplate(p)
+				if !ok {
+					return
+				}
+				c.Kind, c.Value = "template", v
+			default:
+				return
+			}
+			break
+		}
 		if !strings.HasPrefix(callee, "String.fromEnvironment(") && !strings.HasPrefix(callee, "constString.fromEnvironment(") || len(a.Parts) == 0 || a.Parts[0].Kind != "string" {
 			return
 		}

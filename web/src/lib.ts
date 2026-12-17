@@ -3,7 +3,7 @@
 export const LANG_COLORS: Record<string, string> = {
   Go: 'var(--lang-go)', TypeScript: 'var(--lang-ts)', JavaScript: 'var(--lang-ts)', TS: 'var(--lang-ts)', JS: 'var(--lang-ts)',
   'C#': 'var(--lang-dotnet)', '.NET': 'var(--lang-dotnet)', Java: 'var(--lang-java)', Kotlin: 'var(--lang-java)',
-  Python: 'var(--lang-python)', Protobuf: 'var(--lang-proto)',
+  Python: 'var(--lang-python)', Protobuf: 'var(--lang-proto)', Dart: '#0F8FCF',
 }
 
 export function langColor(lang?: string): string {
