@@ -189,3 +189,27 @@ test('todas las secuencias se dibujan en los tres niveles', async ({ page }) => 
   await page.evaluate(() => localStorage.removeItem('repoatlas.sequence.level'))
   expect(errors).toEqual([])
 })
+
+// The map draws what the analysis found, no more and no less, and every
+// element of it opens its detail.
+test('la red dibuja cada conexión del análisis y cada elemento abre su detalle', async ({ page }) => {
+  test.setTimeout(120_000)
+  await analyzedDemo(page)
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  const topo: { nodes: { id: string }[]; edges: { id: string }[] } = await (await page.request.get('/api/workspaces/acme/topology', { headers: H })).json()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/w/acme/topology')
+  const nodes = page.locator('.react-flow__node')
+  await expect(nodes.first()).toBeVisible({ timeout: 30_000 })
+  await expect.poll(() => page.locator('.gv-canvas ul[aria-label="Conexiones"] li').count()).toBe(topo.edges.length)
+  await expect.poll(() => page.locator('.gv-canvas .react-flow__edge-path').count()).toBe(topo.edges.length)
+  await expect.poll(() => page.locator('.gv-canvas ul[aria-label="Elementos"] li').count()).toBe(topo.nodes.length)
+  const n = await nodes.count()
+  expect(n).toBe(topo.nodes.length)
+  for (let i = 0; i < n; i++) {
+    await nodes.nth(i).click()
+    await expect(page.locator('aside.gv-aside[aria-label^="Detalle de"]'), `elemento ${i}`).toBeVisible()
+  }
+  expect(errors).toEqual([])
+})
