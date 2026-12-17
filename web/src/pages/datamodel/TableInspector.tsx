@@ -3,7 +3,8 @@ import { CodeRef } from '../../components/FileViewer'
 import { EvidenceList, Field } from '../../components/graph/parts'
 import { kindOf, REL_KIND, sensitiveOf, SOURCE_LABEL } from './labels'
 
-const RepoChips = ({ repos }: { repos: string[] }) => (repos.length ? <span className="gv-chips">{repos.map((r) => <code key={r}>{r}</code>)}</span> : undefined)
+// An empty list says so: the element itself is never «empty» for Field.
+const RepoChips = ({ repos, none = '—' }: { repos: string[]; none?: string }) => (repos.length ? <span className="gv-chips">{repos.map((r) => <code key={r}>{r}</code>)}</span> : <span className="muted">{none}</span>)
 
 /** Detail of the selected table: origin, readers/writers, columns, relations and evidence. */
 export function TableInspector({ d, table, onSelect }: { d: DataModel; table: DbTable; onSelect: (id: string) => void }) {
@@ -29,8 +30,8 @@ export function TableInspector({ d, table, onSelect }: { d: DataModel; table: Db
           <Field label="Definida en"><RepoChips repos={table.defined_in} /></Field>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <Field label="Leen"><RepoChips repos={table.readers} /></Field>
-          <Field label="Escriben"><RepoChips repos={table.writers} /></Field>
+          <Field label="Leen"><RepoChips repos={table.readers} none="Ningún repo analizado" /></Field>
+          <Field label="Escriben"><RepoChips repos={table.writers} none="Ningún repo analizado" /></Field>
         </div>
         <div className="gv-sep" />
         <div className="gv-wide" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

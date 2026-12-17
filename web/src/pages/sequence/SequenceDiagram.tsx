@@ -54,10 +54,18 @@ export function SequenceDiagram({ flow, findings, selected, onSelect }: Props) {
   const width = PAD * 2 + BOX_W + COL * Math.max(0, parts.length - 1)
   const height = FIRST + Math.max(0, steps.length - 1) * ROW + 52
   const ref = useRef<HTMLDivElement>(null)
-  // Keep the selected step visible when the diagram is wider than its column.
+  // Keep the step the reader picks visible when the diagram is wider than its
+  // column. A flow that has just been opened starts at its origin: the caller
+  // and the trigger are what is read first.
+  const opened = useRef('')
   useEffect(() => {
     const k = steps.findIndex((s) => s.n === selected)
     const box = ref.current?.parentElement
+    if (opened.current !== flow.id) {
+      opened.current = flow.id
+      if (box) box.scrollLeft = 0
+      return
+    }
     if (k < 0 || !box || box.scrollWidth <= box.clientWidth) return
     const a = index.get(steps[k].from) ?? 0
     const b = index.get(steps[k].to) ?? 0
