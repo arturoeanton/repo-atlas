@@ -203,6 +203,7 @@ func Run(in Input) Result {
 		}
 		return a.ID < b.ID
 	})
+	d.out.Entries = mountedTwice(d.out.Entries)
 	d.out.Clients = d.cs.result(d.in.Config.Dependencies)
 	// Only the calls of the types that are clients (a DTO's Add() is not).
 	isClient := map[string]bool{}
@@ -1769,4 +1770,46 @@ func (d *detector) goNotStub(c model.Call, svc string) bool {
 		return !stub(e.Type)
 	}
 	return false
+}
+
+// mountedTwice drops the second mount of a route whose handler arrives as a
+// value («app.All("/data/:id", data)» in a function that receives «data»):
+// the same program registers that route with its real handler elsewhere, and
+// the copy says nothing of its own.
+func mountedTwice(es []model.Entry) []model.Entry {
+	key := func(e model.Entry) string {
+		top, _, _ := strings.Cut(e.Evidence.Path, "/")
+		return top + "|" + e.Method + "|" + e.RouteKey
+	}
+	// The mount that names its handler («h.Status») is the one to keep.
+	best := map[string]int{}
+	rank := func(e model.Entry) int {
+		switch {
+		case e.HandlerFunc == "":
+			return 0
+		case strings.Contains(e.HandlerFunc, "."+e.Handler+":") || strings.Contains(e.HandlerFunc, "#"+e.Handler+":"):
+			return 2 // written as the function is named, not a value that resembles it
+		}
+		return 1
+	}
+	for i, e := range es {
+		if e.Kind != model.EntryHTTP || e.HandlerFunc == "" {
+			continue
+		}
+		if j, ok := best[key(e)]; !ok || rank(e) > rank(es[j]) {
+			best[key(e)] = i
+		}
+	}
+	if len(best) == 0 {
+		return es
+	}
+	kept := make([]model.Entry, 0, len(es))
+	for i, e := range es {
+		if j, ok := best[key(e)]; ok && e.Kind == model.EntryHTTP && i != j && e.Handler != "" &&
+			(e.HandlerFunc == "" || e.HandlerFunc == es[j].HandlerFunc) {
+			continue
+		}
+		kept = append(kept, e)
+	}
+	return kept
 }

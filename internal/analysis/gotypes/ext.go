@@ -39,6 +39,8 @@ type extIndex struct {
 	funcs   map[string]map[string]Ext    // dir -> function -> ext type of its first result
 	meths   map[string]map[string]Ext    // own type -> method -> ext type of its first result
 	dirs    []string                     // package dirs of the repo
+	isDir   map[string]bool
+	modules map[string]string // module path -> the folder it is rooted at
 }
 
 var (
@@ -116,7 +118,70 @@ func (x *extIndex) ownDir(imp string) string {
 			best = d
 		}
 	}
-	return best
+	if best != "" {
+		return best
+	}
+	// A module that lives in a folder of the repo: «poc/settings» is
+	// go_service/settings when the module «poc» is rooted at go_service.
+	for mod, root := range x.modules {
+		if rest, ok := strings.CutPrefix(imp, mod+"/"); ok {
+			if d := path.Join(root, rest); x.isDir[d] {
+				return d
+			}
+		}
+	}
+	return ""
+}
+
+// findModules infers where the repo's Go modules are rooted from its own
+// imports: a module path is a prefix that, put in place of one folder, turns
+// at least two different imports into package folders of the repo. go.mod is
+// not among the sources; the imports say the same.
+func (x *extIndex) findModules() {
+	x.isDir, x.modules = map[string]bool{}, map[string]string{}
+	for _, d := range x.dirs {
+		x.isDir[d] = true
+	}
+	imps := map[string]bool{}
+	for _, m := range x.imports {
+		for _, imp := range m {
+			if strings.Contains(imp, "/") {
+				imps[imp] = true
+			}
+		}
+	}
+	type pair struct{ mod, root string }
+	votes := map[pair]map[string]bool{}
+	for imp := range imps {
+		is := strings.Split(imp, "/")
+		for _, d := range x.dirs {
+			if d == "." {
+				continue
+			}
+			ds := strings.Split(d, "/")
+			n := 0
+			for n < len(is)-1 && n < len(ds) && is[len(is)-1-n] == ds[len(ds)-1-n] {
+				n++
+			}
+			if n == 0 || n == len(ds) && n == len(is) {
+				continue
+			}
+			pr := pair{strings.Join(is[:len(is)-n], "/"), strings.Join(ds[:len(ds)-n], "/")}
+			if votes[pr] == nil {
+				votes[pr] = map[string]bool{}
+			}
+			votes[pr][strings.Join(is[len(is)-n:], "/")] = true
+		}
+	}
+	best := map[string]int{}
+	for pr, v := range votes {
+		if len(v) < 2 || pr.root == "" {
+			continue // a single coincidence of names, or the plain suffix rule
+		}
+		if cur, ok := x.modules[pr.mod]; len(v) > best[pr.mod] || len(v) == best[pr.mod] && ok && pr.root < cur {
+			best[pr.mod], x.modules[pr.mod] = len(v), pr.root
+		}
+	}
 }
 
 func (g *Index) buildExt(files []parsedFile) {
@@ -131,6 +196,7 @@ func (g *Index) buildExt(files []parsedFile) {
 			x.dirs = append(x.dirs, d)
 		}
 	}
+	x.findModules()
 	put := func(m map[string]map[string]Ext, k, name string, e Ext) {
 		if m[k] == nil {
 			m[k] = map[string]Ext{}
