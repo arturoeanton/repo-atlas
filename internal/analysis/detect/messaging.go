@@ -379,7 +379,8 @@ func (d *detector) consumerHandler(c model.Call) (name, funcID string) {
 			}
 		}
 	}
-	return d.funcName(c.Func), c.Func
+	hf := d.consumeLoop(c)
+	return d.funcName(hf), hf
 }
 
 var topicNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{1,120}$`)

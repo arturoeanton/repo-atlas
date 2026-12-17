@@ -291,11 +291,15 @@ func (o *ooTypes) isInterface(t string) bool {
 // sequence (they are walked, but don't get their own arrow).
 var trivialRe = regexp.MustCompile(`(?i)^(log|logf|logger|debug|info|warn|warning|error|errorf|trace|print|printf|println|tostring|string|equals|hashcode|close|dispose|len|size|isempty|valueof|of|must|wrap|wrapf|new)$`)
 
+// logClassRe: classes that only write logs or metrics (the «Log» class of
+// source-generated LoggerMessage methods, say).
+var logClassRe = regexp.MustCompile(`^(Log|Logs|Logger|Logging|LoggerExtensions|Telemetry|Metrics|Diagnostics|Instrumentation)$`)
+
 // trivialTarget: a trivial name, or an accessor-shaped name (getX, setX,
 // isX) whose body calls nothing. getUser() that calls a repository is a
 // real step, not a getter.
 func trivialTarget(name string, f model.Function, calls int) bool {
-	if trivialRe.MatchString(name) {
+	if trivialRe.MatchString(name) || logClassRe.MatchString(f.Class) {
 		return true
 	}
 	return isAccessor(name) && calls == 0

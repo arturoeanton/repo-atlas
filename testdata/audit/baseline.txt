@@ -44,7 +44,7 @@ eShop AUD-FLOWS 61 with>1 step 37
 full-stack-fastapi-template AUD-EDGE repo:full-stack-fastapi-template -> ext:sentry [sync/API/alta]
 full-stack-fastapi-template AUD-EDGE repo:full-stack-fastapi-template -> infra:postgres/@full-stack-fastapi-template [sync/SQL/alta]
 full-stack-fastapi-template AUD-C4 c:full-stack-fastapi-template/backend -> ext:sentry [API] init
-full-stack-fastapi-template AUD-C4 c:full-stack-fastapi-template/backend -> infra:postgres/@full-stack-fastapi-template [SQL] SQL
+full-stack-fastapi-template AUD-C4 c:full-stack-fastapi-template/backend -> infra:postgres/@full-stack-fastapi-template [SQL] SQL · user, item
 full-stack-fastapi-template AUD-C4 c:full-stack-fastapi-template/frontend -> c:full-stack-fastapi-template/backend [HTTP] POST /api/v1/login/access-token, POST /api/v1/login/test-token, POST /api/v1/password-recovery/{email}, …
 full-stack-fastapi-template AUD-C4 person:user -> c:full-stack-fastapi-template/frontend [HTTPS] usa
 full-stack-fastapi-template AUD-UNIT backend dir="backend" service (Dockerfile + pyproject.toml) entries=map[http:23] uses=[postgres sentry] ui=false
@@ -62,10 +62,10 @@ microservices-demo AUD-C4 c:microservices-demo/checkoutservice -> c:microservice
 microservices-demo AUD-C4 c:microservices-demo/checkoutservice -> c:microservices-demo/productcatalogservice [gRPC] ProductCatalogService.GetProduct
 microservices-demo AUD-C4 c:microservices-demo/checkoutservice -> c:microservices-demo/shippingservice [gRPC] ShippingService.GetQuote, ShippingService.ShipOrder
 microservices-demo AUD-C4 c:microservices-demo/frontend -> c:microservices-demo/adservice [gRPC] AdService.GetAds
-microservices-demo AUD-C4 c:microservices-demo/frontend -> c:microservices-demo/cartservice [gRPC] CartService.AddItem
+microservices-demo AUD-C4 c:microservices-demo/frontend -> c:microservices-demo/cartservice [gRPC] CartService.GetCart, CartService.EmptyCart, CartService.AddItem
 microservices-demo AUD-C4 c:microservices-demo/frontend -> c:microservices-demo/checkoutservice [gRPC] CheckoutService.PlaceOrder
 microservices-demo AUD-C4 c:microservices-demo/frontend -> c:microservices-demo/currencyservice [gRPC] CurrencyService.GetSupportedCurrencies, CurrencyService.Convert
-microservices-demo AUD-C4 c:microservices-demo/frontend -> c:microservices-demo/productcatalogservice [gRPC] ProductCatalogService.ListProducts
+microservices-demo AUD-C4 c:microservices-demo/frontend -> c:microservices-demo/productcatalogservice [gRPC] ProductCatalogService.ListProducts, ProductCatalogService.GetProduct
 microservices-demo AUD-C4 c:microservices-demo/frontend -> c:microservices-demo/recommendationservice [gRPC] RecommendationService.ListRecommendations
 microservices-demo AUD-C4 c:microservices-demo/frontend -> c:microservices-demo/shippingservice [gRPC] ShippingService.GetQuote
 microservices-demo AUD-C4 c:microservices-demo/productcatalogservice -> infra:postgres/@microservices-demo [SQL] SQL
@@ -84,7 +84,7 @@ microservices-demo AUD-UNIT recommendationservice dir="src/recommendationservice
 microservices-demo AUD-UNIT shippingservice dir="src/shippingservice" service (package main) entries=map[grpc:2] uses=[] ui=false
 microservices-demo AUD-UNIT shoppingassistantservice dir="src/shoppingassistantservice" service (Dockerfile + requirements.txt) entries=map[http:1] uses=[] ui=false
 microservices-demo AUD-E map[grpc:15 http:18] type service
-microservices-demo AUD-FLOWS 33 with>1 step 22
+microservices-demo AUD-FLOWS 33 with>1 step 24
 node-express-realworld-example-app AUD-EDGE repo:node-express-realworld-example-app -> infra:postgres/@node-express-realworld-example-app [sync/SQL/alta]
 node-express-realworld-example-app AUD-C4 c:node-express-realworld-example-app -> infra:postgres/@node-express-realworld-example-app [SQL] SQL · article, comment, user, +1
 node-express-realworld-example-app AUD-C4 person:user -> c:node-express-realworld-example-app [HTTPS] usa
@@ -132,7 +132,7 @@ opentelemetry-demo AUD-C4 c:opentelemetry-demo/frontend -> c:opentelemetry-demo/
 opentelemetry-demo AUD-C4 c:opentelemetry-demo/product-catalog -> infra:postgres/@opentelemetry-demo [SQL] SQL · products
 opentelemetry-demo AUD-C4 person:user -> c:opentelemetry-demo/frontend [HTTPS] usa
 opentelemetry-demo AUD-C4 person:user -> c:opentelemetry-demo/react-native-app [HTTPS] usa
-opentelemetry-demo AUD-UNIT Accounting dir="src/accounting" worker (ejecutable de .NET) entries=map[consumer:1 job:1] uses=[kafka postgres] ui=false
+opentelemetry-demo AUD-UNIT Accounting dir="src/accounting" worker (ejecutable de .NET) entries=map[consumer:1] uses=[kafka postgres] ui=false
 opentelemetry-demo AUD-UNIT ad dir="src/ad" service (Dockerfile + build.gradle) entries=map[grpc:1] uses=[] ui=false
 opentelemetry-demo AUD-UNIT agent dir="src/agent" app (Dockerfile + requirements.txt) entries=map[] uses=[] ui=false
 opentelemetry-demo AUD-UNIT cart dir="src/cart/src" service (proyecto web de .NET) entries=map[grpc:3 http:1 job:1] uses=[redis] ui=false
@@ -153,5 +153,5 @@ opentelemetry-demo AUD-UNIT react-native-app dir="src/react-native-app" web (Doc
 opentelemetry-demo AUD-UNIT recommendation dir="src/recommendation" service (Dockerfile + build.gradle) entries=map[grpc:1] uses=[] ui=false
 opentelemetry-demo AUD-UNIT shipping dir="src/shipping" app (Dockerfile + Cargo.toml) entries=map[] uses=[] ui=false
 opentelemetry-demo AUD-UNIT telemetry-docs dir="src/telemetry-docs" app (Dockerfile + requirements.txt) entries=map[] uses=[] ui=false
-opentelemetry-demo AUD-E map[consumer:1 grpc:10 http:9 job:2] type service
-opentelemetry-demo AUD-FLOWS 22 with>1 step 11
+opentelemetry-demo AUD-E map[consumer:1 grpc:10 http:9 job:1] type service
+opentelemetry-demo AUD-FLOWS 21 with>1 step 17

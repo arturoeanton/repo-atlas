@@ -479,9 +479,11 @@ func (b *builder) resolveInternal(repo string, c model.Call, cur model.Function)
 	}
 	recv = strings.ToLower(strings.TrimPrefix(recv, "_"))
 	best, bestScore, ties := "", -1, 0
-	goFile := strings.HasSuffix(cur.Path, ".go")
+	fam := langFamily(cur.Path)
 	for _, f := range cands {
-		if f.ID == cur.ID || goFile && f.Name != c.Name { // Go names are case-sensitive (delete() is not Delete)
+		// Names are case-sensitive (delete() is not Delete), and a call
+		// stays in its language: Python's select() is not a React Select.
+		if f.ID == cur.ID || f.Name != c.Name || langFamily(f.Path) != fam {
 			continue
 		}
 		s := 0
@@ -516,7 +518,8 @@ func (b *builder) resolveInternal(repo string, c model.Call, cur model.Function)
 			bf := b.ix.funcs[repo][best]
 			pkg := strings.ToLower(path.Base(path.Dir(bf.Path)))
 			mod := strings.ToLower(strings.TrimSuffix(path.Base(bf.Path), path.Ext(bf.Path)))
-			if recv != pkg && recv != mod {
+			// «AdGateway.listAds()» of Ad.gateway.ts, «user_service.find()» of userService.js
+			if recv != pkg && recv != mod && plainName(recv) != plainName(mod) {
 				return "", 0
 			}
 		}
@@ -573,8 +576,13 @@ func (b *builder) walk(repo, funcID string, depth int) {
 				case model.OutHTTP, model.OutGRPC:
 					targets := b.ix.topo.Links[o.ID]
 					if len(targets) == 0 {
+						targets = b.ix.siblingTargets(repo, f, o)
+					}
+					if len(targets) == 0 {
 						if o.Kind == model.OutHTTP {
 							b.external(self, o)
+						} else if o.RPC != "" {
+							b.externalGRPC(self, o)
 						}
 						continue
 					}
@@ -684,12 +692,97 @@ func (b *builder) walk(repo, funcID string, depth int) {
 	}
 }
 
+// unitOf is the program of a repo a file belongs to: the unit whose
+// directory holds it ("" when the repo is one program, or none does).
+func (ix *index) unitOf(repo, file string) string {
+	r := ix.repos[repo]
+	if r == nil || len(r.Units) < 2 {
+		return ""
+	}
+	best := ""
+	for _, u := range r.Units {
+		if u.Dir != "" && strings.HasPrefix(file, u.Dir+"/") && len(u.Dir) > len(best) {
+			best = u.Dir
+		}
+	}
+	return best
+}
+
+// siblingTargets links a call to an entry of another program of the same
+// repo (a monorepo of services): the gRPC method of the service it names,
+// or the one HTTP route with that method and path. The topology links
+// repos; inside one, the programs are told apart by their directories.
+func (ix *index) siblingTargets(repo string, f model.Function, o model.Outbound) []string {
+	from := ix.unitOf(repo, f.Path)
+	r := ix.repos[repo]
+	if from == "" || r == nil {
+		return nil
+	}
+	var out []string
+	for _, e := range r.Entries {
+		to := ix.unitOf(repo, e.Evidence.Path)
+		if to == "" || to == from {
+			continue
+		}
+		switch {
+		case o.Kind == model.OutGRPC && e.Kind == model.EntryGRPC:
+			if o.RPC != "" && strings.EqualFold(e.RPC, o.RPC) && (e.Service == "" || o.Service == "" || strings.EqualFold(lastSeg(e.Service), lastSeg(o.Service))) {
+				out = append(out, e.ID)
+			}
+		case o.Kind == model.OutHTTP && e.Kind == model.EntryHTTP:
+			if o.Host != "" && o.System == "" && strings.Trim(o.RouteKey, "/") != "" && e.RouteKey == o.RouteKey && strings.EqualFold(e.Method, o.Method) {
+				out = append(out, e.ID)
+			}
+		}
+	}
+	if len(out) != 1 {
+		return nil // none, or several programs answer it: not decided here
+	}
+	return out
+}
+
+// langFamily groups the files a call can resolve between: one runtime.
+func langFamily(p string) string {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts":
+		return "js"
+	case ".java", ".kt", ".kts":
+		return "jvm"
+	}
+	return strings.ToLower(path.Ext(p))
+}
+
+// plainName drops the separators of a file or variable name.
+func plainName(s string) string {
+	return strings.NewReplacer(".", "", "-", "", "_", "").Replace(strings.ToLower(s))
+}
+
 // shortType drops the type arguments of a message: «IdentifiedCommand<…>».
 func shortType(t string) string {
 	if i := strings.IndexByte(t, '<'); i > 0 {
 		return t[:i] + "<…>"
 	}
 	return t
+}
+
+// externalGRPC records a call to a gRPC service no analyzed code implements
+// (another language, another team's repo): the call is in the code, so it
+// is in the sequence, with what is known of the other side — its name.
+func (b *builder) externalGRPC(self string, o model.Outbound) {
+	svc := lastSeg(o.Service)
+	if svc == "" {
+		return
+	}
+	id := "ext:grpc:" + strings.ToLower(svc)
+	if _, ok := b.parts[id]; !ok {
+		b.parts[id] = Participant{ID: id, Label: svc, Kind: "ext", Subtitle: "servicio gRPC · sin código en el workspace"}
+	}
+	ret := "respuesta"
+	if out := b.ix.protoOut[o.Service+"/"+strings.ToLower(o.RPC)]; out != "" {
+		ret = out
+	}
+	b.add(Step{From: self, To: id, Label: o.RPC + " · gRPC", Kind: StepCall, Confidence: model.ConfHigh, Evidence: o.Evidence})
+	b.add(Step{From: id, To: self, Label: ret, Kind: StepReturn, Confidence: model.ConfHigh, Evidence: o.Evidence})
 }
 
 // external records a call to an HTTP API outside the workspace.
