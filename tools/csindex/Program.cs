@@ -1,14 +1,15 @@
 // repoatlas-csindex: Roslyn semantic index of a C# repository.
 //
-//   repoatlas-csindex <repo-dir>      → one JSON document on stdout
+//   repoatlas-csindex <repo-dir> [--refs <file>]   → one JSON document on stdout
 //
-// It parses every .cs file and binds them in a single compilation whose only
-// references are the .NET runtime's own assemblies. There is no MSBuild, no
-// NuGet restore, no analyzer or source generator: nothing from the analyzed
-// repository is executed. Types from NuGet packages therefore stay
-// unresolved: they are reported as "external" with the namespaces the file
-// imports, which is exactly what RepoAtlas needs to tell a database driver
-// from a client of another service.
+// It parses every .cs file and binds them in a single compilation whose
+// references are the .NET runtime's own assemblies and, with --refs, the
+// assemblies listed in that file (one path per line: the public SDK packages
+// RepoAtlas fetched). There is no MSBuild, no NuGet restore, no analyzer or
+// source generator: nothing from the analyzed repository is executed, and a
+// referenced assembly is only read as metadata. Types of a package that is
+// not referenced stay unresolved: they are reported as "external" by the
+// name written in the code, with the namespaces the file imports.
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.CodeAnalysis;
@@ -18,9 +19,9 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 const int MaxFiles = 30000;
 const long MaxFileBytes = 2 << 20;
 
-if (args.Length != 1 || !Directory.Exists(args[0]))
+if (!(args.Length == 1 || args.Length == 3 && args[1] == "--refs" && File.Exists(args[2])) || !Directory.Exists(args[0]))
 {
-    Console.Error.WriteLine("uso: repoatlas-csindex <directorio-del-repo>");
+    Console.Error.WriteLine("uso: repoatlas-csindex <directorio-del-repo> [--refs <archivo>]");
     return 2;
 }
 var root = Path.GetFullPath(args[0]);
@@ -81,9 +82,24 @@ if (Directory.Exists(aspRoot))
         tpa.AddRange(Directory.GetFiles(asp, "*.dll").Where(f => !have.Contains(Path.GetFileName(f))));
     }
 }
-var refs = tpa.Select(p => MetadataReference.CreateFromFile(p));
-var comp = CSharpCompilation.Create("repo", trees.Append(implicitUsings), refs,
+var refs = tpa.Select(p => MetadataReference.CreateFromFile(p)).ToList();
+// Package assemblies: one per file name, and never one the runtime already
+// has (two copies of a type make it ambiguous, which is worse than unknown).
+var pkgRefs = new List<MetadataReference>();
+if (args.Length == 3)
+{
+    var seen = new HashSet<string>(tpa.Select(p => Path.GetFileName(p)), StringComparer.OrdinalIgnoreCase);
+    foreach (var line in File.ReadLines(args[2]).Take(2000))
+    {
+        var p = line.Trim();
+        if (p.Length == 0 || !p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || !File.Exists(p) || !seen.Add(Path.GetFileName(p))) continue;
+        try { pkgRefs.Add(MetadataReference.CreateFromFile(p)); } catch { }
+    }
+}
+var comp = CSharpCompilation.Create("repo", trees.Append(implicitUsings), refs.Concat(pkgRefs),
     new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+foreach (var r in pkgRefs)
+    try { if (comp.GetAssemblyOrModuleSymbol(r) is IAssemblySymbol a) Packages.Assemblies.Add(a.Name); } catch { }
 
 // Namespaces declared by the repo itself: a using of one of them never
 // points to a package.
@@ -179,6 +195,15 @@ static TypeRef? Describe(SemanticModel model, ExpressionSyntax e)
         return new TypeRef(name, name, "external", null);
     }
     if (t.TypeKind is TypeKind.Dynamic or TypeKind.TypeParameter) return null;
+    if (t.ContainingAssembly != null && Packages.Assemblies.Contains(t.ContainingAssembly.Name) && t is INamedTypeSymbol pt)
+    {
+        // A type of a referenced package: its real namespace says what it is.
+        var pb = new List<string>();
+        for (var b = pt.BaseType; b != null && b.SpecialType != SpecialType.System_Object; b = b.BaseType) pb.Add(Name(b));
+        pb.AddRange(pt.AllInterfaces.Select(Name));
+        var ns = pt.ContainingNamespace is { IsGlobalNamespace: false } n ? n.ToDisplayString() + "." : "";
+        return new TypeRef(Name(pt), ns + Name(pt), "external", pb.Count == 0 ? null : pb.Distinct().ToList());
+    }
     var kind = t.Locations.Any(l => l.IsInSource) ? "repo" : "framework";
     List<string>? bases = null;
     if (kind == "repo" && t is INamedTypeSymbol rt)
@@ -199,6 +224,7 @@ static TypeRef? Describe(SemanticModel model, ExpressionSyntax e)
     return new TypeRef(Name(t), t.ToDisplayString(), kind, bases);
 }
 
+static class Packages { public static readonly HashSet<string> Assemblies = new(StringComparer.OrdinalIgnoreCase); }
 record TypeRef(string Name, string Full, string Kind, List<string>? Bases);
 record TypeOut(string Name, string Full, string Kind, string Path, int Line, List<string> Bases);
 record CallOut(string Path, int Line, string Name,

@@ -445,15 +445,45 @@ type RepoResult struct {
 	Clients []ExternalClient `json:"clients,omitempty"`
 	// ConfigLinks are calls to other repos read from settings the code uses
 	// (recomputed with the workspace: graph.SuggestTargets).
-	ConfigLinks   []ConfigLink     `json:"config_links,omitempty"`
-	Findings      []Finding        `json:"findings"`
-	Code          CodeMetrics      `json:"code"`
-	Git           GitStats         `json:"git"`
-	Monorepo      *Monorepo        `json:"monorepo,omitempty"`
+	ConfigLinks []ConfigLink `json:"config_links,omitempty"`
+	Findings    []Finding    `json:"findings"`
+	Code        CodeMetrics  `json:"code"`
+	Git         GitStats     `json:"git"`
+	Monorepo    *Monorepo    `json:"monorepo,omitempty"`
+	// Units are the programs the repo builds and runs (see Deployable).
+	Units         []Deployable     `json:"units,omitempty"`
 	StateMachines []StateMachine   `json:"state_machines"`
 	Files         []FileInfo       `json:"files"`
 	StatusCodes   map[string][]int `json:"status_codes,omitempty"` // func id -> HTTP codes seen
 	TestRefs      map[string]int   `json:"test_refs,omitempty"`    // handler name -> test files that mention it
+}
+
+// Kinds of a deployable unit.
+const (
+	UnitService = "service" // serves HTTP or gRPC
+	UnitWorker  = "worker"  // consumes messages, runs jobs
+	UnitWeb     = "web"     // a web application served to a browser
+	UnitCLI     = "cli"     // a command-line program: a tool, a migration
+	UnitApp     = "app"     // a containerized program with no entry point of the above
+)
+
+// Deployable is a program the repo builds and runs: a .NET executable
+// project, a Go «package main», a directory with a Dockerfile and its own
+// manifest. A repo with several is several containers of a C4 diagram.
+type Deployable struct {
+	Name string `json:"name"`
+	Dir  string `json:"dir"` // "" is the repo's root
+	Kind string `json:"kind"`
+	Lang string `json:"lang,omitempty"`
+	// Runs says what declares it runnable («proyecto web de .NET»).
+	Runs string `json:"runs"`
+	// Entries counts its entry points by kind (http, grpc, consumer, cron, job).
+	Entries map[string]int `json:"entries,omitempty"`
+	// Uses are the stores, brokers and external systems its code reaches;
+	// Calls, the hosts it calls over HTTP or gRPC.
+	Uses     []string `json:"uses,omitempty"`
+	Calls    []string `json:"calls,omitempty"`
+	Evidence Evidence `json:"evidence"`
 }
 
 // Monorepo is stage 5.

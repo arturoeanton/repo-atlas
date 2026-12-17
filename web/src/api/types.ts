@@ -35,7 +35,10 @@ export interface WorkspaceSummary { slug: string; name: string; demo: boolean; r
 export interface GraphNode {
   id: string; kind: 'repo' | 'infra' | 'external'; label: string; repo?: string; repo_id?: number; lang?: string; runtime?: string; subtitle: string
   repo_kind?: string; owners?: string[]; inputs: string[]; outputs: string[]; topics?: string[]; evidence: Evidence[]; findings: Finding[]
+  /** programs the repo builds and runs, when it has several (API + worker) */
+  units?: GraphUnit[]
 }
+export interface GraphUnit { name: string; kind: string; label: string; dir: string; runs: string; exposes: string; uses?: string[]; evidence: Evidence }
 export interface GraphEdge {
   id: string; from: string; to: string; kind: 'sync' | 'async' | 'dep'; protocol: string; label: string
   topics?: string[]; routes?: string[]; confidence: 'alta' | 'media' | 'baja' | 'declarada'; evidence: Evidence[]

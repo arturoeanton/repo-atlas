@@ -6,16 +6,19 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/arturoeanton/repo-atlas/internal/analysis/codemetrics"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/config"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/csindex"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/datamodel"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/deploy"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/detect"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/findings"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/flows"
@@ -25,6 +28,7 @@ import (
 	"github.com/arturoeanton/repo-atlas/internal/analysis/inventory"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/model"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/monorepo"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/nuget"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/people"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/repotype"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/states"
@@ -262,6 +266,18 @@ func Finish(ctx context.Context, p *partial, protos detect.ProtoIndex, opts Opti
 			r.Type = repotype.WithoutPackages(r.Type, r.Inventory, r.Entries)
 		}
 	})
+	guard(&notes, name+": desplegables", func() {
+		r.Units = deploy.Units(deploy.Input{Repo: name, Inv: r.Inventory, Facts: r.Facts, Entries: r.Entries, Outbounds: r.Outbounds,
+			Read: func(rel string) []byte {
+				if b, ok := p.sources[rel]; ok {
+					return b
+				}
+				if p.dir == "" || rel == "" || !filepath.IsLocal(filepath.FromSlash(rel)) {
+					return nil
+				}
+				return monorepo.ReadInside(p.dir, rel)
+			}})
+	})
 	p.notes["monorepo"] = append(p.notes["monorepo"], notes...)
 	notes = nil
 	guard(&notes, name+": máquinas de estado", func() { r.StateMachines = states.Run(name, r.Facts, p.sources) })
@@ -301,7 +317,14 @@ func csharpIndex(ctx context.Context, name string, p *partial, notes *[]string) 
 		*notes = append(*notes, name+": sin el analizador de C# (Roslyn): el acceso a datos de C# se infiere por nombres y puede fallar")
 		return nil
 	}
-	ix, err := csindex.Run(ctx, bin, p.dir)
+	// The real types of the public SDKs the projects declare (never a
+	// private package: see nuget.Public). CSINDEX_NUGET=off skips it; tests
+	// stay offline unless they ask for it.
+	var refs []string
+	if v := os.Getenv("CSINDEX_NUGET"); v != "off" && (v == "on" || !testing.Testing()) {
+		refs, _ = nuget.Resolver{Cache: nuget.DefaultCache()}.Assemblies(ctx, p.dir)
+	}
+	ix, err := csindex.Run(ctx, bin, p.dir, refs...)
 	if err != nil {
 		*notes = append(*notes, name+": analizador de C# (Roslyn): "+err.Error()+"; se usa el análisis sintáctico")
 		return nil

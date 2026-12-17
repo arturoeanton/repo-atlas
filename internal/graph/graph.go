@@ -28,9 +28,50 @@ type Node struct {
 	Outputs  []string `json:"outputs"`
 	Topics   []string `json:"topics,omitempty"`
 	// InfraKind is the kind of an infra node (postgres, kafka, s3…).
-	InfraKind string           `json:"infra_kind,omitempty"`
-	Evidence  []model.Evidence `json:"evidence"`
-	Findings  []model.Finding  `json:"findings"`
+	InfraKind string `json:"infra_kind,omitempty"`
+	// Units are the programs a repo builds and runs, when it has several
+	// (an API and a worker): the containers of a C4 diagram.
+	Units    []Unit           `json:"units,omitempty"`
+	Evidence []model.Evidence `json:"evidence"`
+	Findings []model.Finding  `json:"findings"`
+}
+
+// Unit is a deployable unit of a repo, as the topology shows it.
+type Unit struct {
+	Name     string         `json:"name"`
+	Kind     string         `json:"kind"`
+	Label    string         `json:"label"`   // «Servicio», «Worker»…
+	Dir      string         `json:"dir"`     // "" is the repo's root
+	Runs     string         `json:"runs"`    // what declares it runnable
+	Exposes  string         `json:"exposes"` // «139 HTTP · 1 tarea»
+	Uses     []string       `json:"uses,omitempty"`
+	Evidence model.Evidence `json:"evidence"`
+}
+
+var unitLabel = map[string]string{model.UnitService: "Servicio", model.UnitWorker: "Worker", model.UnitWeb: "Aplicación web",
+	model.UnitCLI: "Herramienta", model.UnitApp: "Programa"}
+
+// Units describes the deployable units of a repo for display. A repo that
+// builds a single program has none to tell apart.
+func Units(r model.RepoResult) []Unit {
+	if len(r.Units) < 2 {
+		return nil
+	}
+	out := make([]Unit, 0, len(r.Units))
+	for _, u := range r.Units {
+		var parts []string
+		for _, k := range []struct{ kind, one string }{{model.EntryHTTP, "HTTP"}, {model.EntryGRPC, "gRPC"}, {model.EntryConsumer, "consumidor"}, {model.EntryCron, "cron"}, {model.EntryJob, "tarea"}} {
+			if n := u.Entries[k.kind]; n > 0 {
+				parts = append(parts, fmt.Sprintf("%d %s", n, k.one))
+			}
+		}
+		x := Unit{Name: u.Name, Kind: u.Kind, Label: unitLabel[u.Kind], Dir: u.Dir, Runs: u.Runs, Exposes: strings.Join(parts, " · "), Evidence: u.Evidence}
+		for _, k := range u.Uses {
+			x.Uses = append(x.Uses, sdk.Label(k))
+		}
+		out = append(out, x)
+	}
+	return out
 }
 
 // Edge kinds.
@@ -493,7 +534,7 @@ func Build(repos []model.RepoResult) Topology {
 	// Nodes
 	for _, r := range repos {
 		n := Node{ID: RepoNodeID(r.Repo.Name), Kind: "repo", Label: r.Repo.Name, Repo: r.Repo.Name, RepoID: r.Repo.ID,
-			Lang: PrimaryLang(r), Runtime: r.Inventory.Runtime, Subtitle: subtitle(r), RepoKind: r.Type.Kind}
+			Lang: PrimaryLang(r), Runtime: r.Inventory.Runtime, Subtitle: subtitle(r), RepoKind: r.Type.Kind, Units: Units(r)}
 		for _, o := range r.Inventory.CodeOwners {
 			for _, ow := range o.Owners {
 				if !contains(n.Owners, ow) {

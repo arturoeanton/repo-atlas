@@ -64,6 +64,21 @@ export function NodeInspector({ node, slug, ws, flows, clients = [], repos = [] 
             ? <Field label="Tópicos">{node.topics?.length ? node.topics.map((t, i) => <span key={t}>{i > 0 && ', '}<code>{t}</code></span>) : undefined}</Field>
             : <Field label="Propietario (CODEOWNERS)">{node.owners?.length ? node.owners.join(', ') : undefined}</Field>}
         </div>
+        {!!node.units?.length && <>
+          <div className="gv-sep" />
+          <div className="gv-wide" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <p className="gv-eyebrow">Desplegables ({node.units.length})</p>
+            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {node.units.map((u) => (
+                <li key={u.dir + u.name} style={{ fontSize: 13, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span><strong>{u.name}</strong> · {u.label}</span>
+                  <span className="muted">{[u.exposes, u.uses?.length ? `usa ${u.uses.join(', ')}` : ''].filter(Boolean).join(' · ') || 'sin puntos de entrada'}</span>
+                  <span className="muted"><code>{u.dir || '/'}</code> · {u.runs}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </>}
         {clients.length > 0 && <>
           <div className="gv-sep" />
           <ClientLinks slug={slug} clients={clients} repos={repos} canEdit={!!ws.can_edit} />

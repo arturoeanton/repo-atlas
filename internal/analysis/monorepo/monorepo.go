@@ -230,7 +230,11 @@ func (s *scan) read(p string) []byte {
 // refuses any path that leaves dir, also through a symlinked parent
 // directory (a/ -> /etc, then "a/passwd"); FIFOs and devices are refused
 // without blocking.
-func readInside(dir, rel string) []byte {
+func readInside(dir, rel string) []byte { return ReadInside(dir, rel) }
+
+// ReadInside reads a regular text file of the checked-out repo by its
+// relative path, never following a link out of dir (nil when it cannot).
+func ReadInside(dir, rel string) []byte {
 	const limit = 4 << 20
 	root, err := os.OpenRoot(dir)
 	if err != nil {

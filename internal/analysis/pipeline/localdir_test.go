@@ -37,6 +37,9 @@ func TestLocalDir(t *testing.T) {
 	// RA_AUDIT=1: only the topology summary (outbounds grouped, edges).
 	if os.Getenv("RA_AUDIT") != "" {
 		for _, r := range ws.Repos {
+			for _, u := range r.Units {
+				fmt.Printf("AUD-UNIT %s dir=%q %s (%s) entries=%v uses=%v\n", u.Name, u.Dir, u.Kind, u.Runs, u.Entries, u.Uses)
+			}
 			grp := map[string]int{}
 			for _, o := range r.Outbounds {
 				grp[fmt.Sprintf("%s db=%s host=%s", o.Kind, o.DB, o.Host)]++
