@@ -93,3 +93,43 @@ func TestCallRoles(t *testing.T) {
 		}
 	}
 }
+
+// A correction made by hand never passes for something the code shows.
+func TestApplyEdits(t *testing.T) {
+	m := Model{Name: "Shop",
+		Elements:   []Element{{ID: "c:a", Kind: Container, Name: "a"}, {ID: "c:b", Kind: Container, Name: "b"}},
+		Components: map[string][]Element{"c:a": {{ID: "cmp:a:Svc", Kind: Component, Name: "Svc", Parent: "c:a"}}},
+	}
+	m.Apply([]Edit{
+		{Kind: EditName, Target: "c:a", Text: " Pedidos ", By: "ana"},
+		{Kind: EditName, Target: "cmp:a:Svc", Text: "Servicio de pedidos"},
+		{Kind: EditName, Target: "c:b", Text: "b"},    // the same name: nothing to say
+		{Kind: EditName, Target: "c:gone", Text: "X"}, // not in the model
+		{Kind: EditRel, Target: "c:a", To: "c:b", Text: "factura", By: "ana"},
+		{Kind: EditRel, Target: "c:a", To: "c:gone", Text: "x"},
+		{Kind: EditRel, Target: "c:a", To: "c:a", Text: "x"},
+		{Kind: EditRel, Target: "cmp:a:Svc", To: "c:b", Text: "x"}, // only between the container level
+	})
+	if e := m.Elements[0]; e.Name != "Pedidos" || e.CodeName != "a" || e.EditedBy != "ana" {
+		t.Errorf("renamed container: %+v", e)
+	}
+	if e := m.Elements[1]; e.CodeName != "" {
+		t.Errorf("unchanged name marked as edited: %+v", e)
+	}
+	if e := m.Components["c:a"][0]; e.Name != "Servicio de pedidos" || e.CodeName != "Svc" {
+		t.Errorf("renamed component: %+v", e)
+	}
+	if len(m.Rels) != 1 || !m.Rels[0].Declared || m.Rels[0].DeclaredBy != "ana" {
+		t.Fatalf("relations: %+v", m.Rels)
+	}
+	g := m.ContainersView().Graph()
+	if n := g.Nodes[0]; n.Label != "Pedidos" || !strings.Contains(n.Subtitle, "renombrado por ana · en el código: a") {
+		t.Errorf("node: %s | %s", n.Label, n.Subtitle)
+	}
+	if e := g.Edges[0]; e.Confidence != model.ConfDeclared || e.Label != "factura (declarada)" || len(e.Notes) != 1 || !strings.Contains(e.Notes[0], "declarada por ana") {
+		t.Errorf("edge: %+v", e)
+	}
+	if dsl := m.Structurizr(); !strings.Contains(dsl, "factura (declarada)") || !strings.Contains(dsl, "Pedidos") {
+		t.Errorf("Structurizr without the edits")
+	}
+}

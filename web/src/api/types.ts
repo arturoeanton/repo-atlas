@@ -56,7 +56,10 @@ export interface GraphStore { id: string; kind: string; label: string; name?: st
 export interface C4Views {
   context: Topology; containers: Topology; components: Record<string, Topology>
   list: { id: string; name: string; components: number }[]
+  /** corrections made by hand, applied to the views above */
+  edits?: C4Edit[]; can_edit?: boolean
 }
+export interface C4Edit { kind: 'name' | 'rel'; target: string; to?: string; text: string; by?: string }
 export interface Topology { nodes: GraphNode[]; edges: GraphEdge[]; clients?: TopologyClient[]; stores?: GraphStore[]; data_findings?: Finding[] }
 
 /** Lifeline: repo / infra (topology ids), component (cmp:<repo>:<name>), ext (API externa) or actor (who triggers the entry). */

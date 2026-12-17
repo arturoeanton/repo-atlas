@@ -14,6 +14,7 @@ import { drawEnds, layoutTopology, NODE_H, NODE_W } from './topology/layoutTopol
 import { EdgeInspector, NodeInspector } from './topology/TopologyInspector'
 import { dataView, hasDataView, isClientEdge } from './topology/dataView'
 import { StoresPanel } from './topology/StoresPanel'
+import { C4Editor } from './topology/C4Editor'
 import { Loading, QueryError } from '../components/Status'
 
 type Selection = { type: 'node' | 'edge'; id: string }
@@ -121,7 +122,7 @@ function TopologyView({ slug, ws, selection, onSelect, mode, onMode, container, 
       if (e.kind === 'dep') { if (labeledLibs.has(`${source}|${e.label}`)) label = undefined; labeledLibs.add(`${source}|${e.label}`) }
       return makeEdge({
         id: e.id, source, target, boxes, route: layout?.routes.get(e.id), label,
-        look: isClientEdge(e) || (e.confidence === 'declarada' && mode === 'datos') ? 'declared' : e.kind,
+        look: isClientEdge(e) || (e.confidence === 'declarada' && mode !== 'red') ? 'declared' : e.kind,
         mono: e.kind === 'async' && !!e.topics?.includes(e.label),
         ariaLabel: edgeAria(e, name), selected: e.id === selEdgeId,
         dimmed: hasHL && !(roleOf(e.from) && roleOf(e.to)),
@@ -189,6 +190,7 @@ function TopologyView({ slug, ws, selection, onSelect, mode, onMode, container, 
         {!data.nodes.length && <div className="gv-canvas empty" style={{ height: 240 }}>Los flujos de este contenedor no cruzan componentes.</div>}
         {!data.nodes.length ? null : boxes ? <GraphCanvas key={laid?.rev} nodes={nodes} edges={edges} label="Mapa de nodos y conexiones" onSelectNode={selectNode} onSelectEdge={selectEdge} />
           : !layoutErr && <div className="gv-canvas empty" style={{ height: 540 }}>Calculando diagrama…</div>}
+        {c4Level && c4.data && <C4Editor slug={slug} edits={c4.data.edits ?? []} canEdit={!!c4.data.can_edit} node={selNode} nodes={data.nodes} level={c4Level} />}
         {mode === 'datos' && canData && <StoresPanel stores={topo.data?.stores ?? []} onSelect={selectNode} />}
       </section>
       {selEdge

@@ -80,6 +80,9 @@ export const useC4 = (slug: string, rid?: number) => useQuery(wsQuery<T.C4Views>
 /** C4 export: Structurizr DSL (the whole model), or one level as a Mermaid C4 diagram or as SVG. */
 export const c4ExportURL = (workspace: string, format: 'structurizr' | 'mermaid' | 'svg', level?: string, container?: string) =>
   `/api/export/c4?${new URLSearchParams({ workspace, format, ...(level ? { level } : {}), ...(container ? { container } : {}) })}`
+/** Stores or removes a correction made by hand to the C4 model: a name, or a relation the code does not show. */
+export const setC4Edit = (slug: string, e: { kind: 'name' | 'rel'; target: string; to?: string; text?: string; remove?: boolean }) =>
+  api<{ ok: boolean }>(`${ws(slug)}/c4/edits`, { method: 'PUT', body: JSON.stringify(e) })
 /** Declares (to) or removes (to = '') where a package client of a repo sends its calls. */
 export const setClientLink = (slug: string, from: string, client: string, to: string) =>
   api<{ ok: boolean }>(`${ws(slug)}/links`, { method: 'PUT', body: JSON.stringify({ from, client, to }) })

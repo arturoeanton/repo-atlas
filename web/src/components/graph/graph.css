@@ -111,3 +111,9 @@
 .gv-seg button[aria-pressed='true'] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(14, 17, 22, 0.08); }
 .gv-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .gv-pending { border: 0; background: none; padding: 0; font: inherit; font-size: 12.5px; color: var(--warn); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+
+/* Corrections made by hand to the C4 model. */
+.gv-c4-edits { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-top: 1px solid var(--border); font-size: 13px; }
+.gv-c4-edits input { height: 32px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; min-width: 0; flex: 1; }
+.gv-c4-edit-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.gv-c4-edit-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 10px; border-radius: var(--radius); background: var(--surface-2); overflow-wrap: anywhere; }
