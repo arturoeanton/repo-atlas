@@ -105,10 +105,11 @@ type dbIndex struct {
 	entities map[string]string // entity class -> table (@Table / [Table])
 	repos    map[string]string // repository type -> entity
 	fieldRe  map[string]*regexp.Regexp
+	pyModels map[string]string // Python ORM model class -> table
 }
 
 func (d *detector) buildDBIndex() *dbIndex {
-	x := &dbIndex{dbSets: map[string]string{}, entities: map[string]string{}, repos: map[string]string{}, fieldRe: map[string]*regexp.Regexp{}}
+	x := &dbIndex{dbSets: map[string]string{}, entities: map[string]string{}, repos: map[string]string{}, fieldRe: map[string]*regexp.Regexp{}, pyModels: map[string]string{}}
 	paths := make([]string, 0, len(d.in.Sources))
 	for p := range d.in.Sources {
 		paths = append(paths, p)
@@ -120,6 +121,9 @@ func (d *detector) buildDBIndex() *dbIndex {
 			for _, m := range efDbSetRe.FindAllStringSubmatch(src, -1) {
 				x.dbSets[m[2]] = lastSeg(m[1])
 			}
+		}
+		if strings.HasSuffix(p, ".py") && (strings.Contains(src, "table=True") || strings.Contains(src, "__tablename__")) {
+			pyModelTables(src, x.pyModels)
 		}
 		if strings.HasSuffix(p, ".java") || strings.HasSuffix(p, ".kt") {
 			for _, m := range jpaRepoRe.FindAllStringSubmatch(src, -1) {
@@ -189,6 +193,19 @@ func (d *detector) dbTables(c model.Call, recv string) (tables []string, access,
 			}
 		}
 	}
+	if strings.HasSuffix(c.Path, ".py") && len(d.db.pyModels) > 0 {
+		// SQLAlchemy / SQLModel: the models the call names («select(Item)»,
+		// «session.get(User, id)», «delete(Item).where(…)»).
+		var ts []string
+		for _, id := range pyIdentRe.FindAllString(d.callText(c), -1) {
+			if t, ok := d.db.pyModels[id]; ok && !containsStr(ts, t) {
+				ts = append(ts, t)
+			}
+		}
+		if len(ts) > 0 {
+			return ts, pyAccess(c.Name, d.callText(c)), ""
+		}
+	}
 	if strings.HasSuffix(c.Path, ".java") && recv != "" {
 		if typ := d.fieldType(c.Path, recv); typ != "" {
 			ent, ok := d.db.repos[typ]
@@ -205,6 +222,44 @@ func (d *detector) dbTables(c model.Call, recv string) (tables []string, access,
 		}
 	}
 	return nil, "", ""
+}
+
+var (
+	pyModelRe     = regexp.MustCompile(`(?m)^class\s+(\w+)\(([^)]*)\)\s*:`)
+	pyTablenameRe = regexp.MustCompile(`(?m)^\s+__tablename__\s*=\s*["']([\w.]+)["']`)
+	pyIdentRe     = regexp.MustCompile(`\b[A-Z]\w*\b`)
+	pyWriteStmtRe = regexp.MustCompile(`\b(?:insert|update|delete)\s*\(`)
+)
+
+// pyModelTables reads the ORM models of a Python file and their tables:
+// __tablename__ when the class sets it, else the class name in lower case
+// for a SQLModel table («class Item(ItemBase, table=True)» → item).
+func pyModelTables(src string, out map[string]string) {
+	ms := pyModelRe.FindAllStringSubmatchIndex(src, -1)
+	for i, m := range ms {
+		name, bases := src[m[2]:m[3]], src[m[4]:m[5]]
+		end := len(src)
+		if i+1 < len(ms) {
+			end = ms[i+1][0]
+		}
+		if t := pyTablenameRe.FindStringSubmatch(src[m[1]:end]); t != nil {
+			out[name] = t[1]
+		} else if strings.Contains(strings.ReplaceAll(bases, " ", ""), "table=True") {
+			out[name] = strings.ToLower(name)
+		}
+	}
+}
+
+// pyAccess: what a session call does, by its method and the statement it runs.
+func pyAccess(name, text string) string {
+	switch name {
+	case "add", "add_all", "delete", "merge", "bulk_save_objects", "bulk_insert_mappings":
+		return "write"
+	}
+	if pyWriteStmtRe.MatchString(text) {
+		return "write"
+	}
+	return "read"
 }
 
 // fieldType finds the declared type of a field or variable in a Java file.

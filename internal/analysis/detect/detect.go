@@ -700,8 +700,9 @@ func (d *detector) callEntries() {
 			if broker == "" {
 				continue // no broker client imported: not a message subscription
 			}
+			hf := d.consumeLoop(c)
 			for _, t := range d.topics(c) {
-				d.addEntry(model.Entry{Kind: model.EntryConsumer, Topic: t, Broker: broker, Handler: d.funcName(c.Func), HandlerFunc: c.Func, Evidence: ev})
+				d.addEntry(model.Entry{Kind: model.EntryConsumer, Topic: t, Broker: broker, Handler: d.funcName(hf), HandlerFunc: hf, Evidence: ev})
 			}
 		case c.Name == "KafkaConsumer" || c.Name == "AIOKafkaConsumer" || (c.Name == "NewReader" && strings.Contains(c.Callee, "kafka")):
 			for _, t := range d.topics(c) {
@@ -734,6 +735,33 @@ func (d *detector) callEntries() {
 			d.addEntry(model.Entry{Kind: model.EntryCron, Schedule: spec, Handler: lastSeg(c.Args[1].Value), Evidence: ev})
 		}
 	}
+}
+
+// consumeNames are the calls that take the next message of a subscription.
+var consumeNames = map[string]bool{"Consume": true, "consume": true, "Poll": true, "poll": true, "ReadMessage": true, "FetchMessage": true, "getMessages": true, "receive": true, "Receive": true}
+
+// consumeLoop is the function that handles the messages of a subscription:
+// the one that subscribes when it also takes them, else the function of
+// the same file that takes them from the same consumer («_consumer.
+// Subscribe(topic)» in the constructor, «_consumer.Consume(ct)» in the loop).
+func (d *detector) consumeLoop(sub model.Call) string {
+	recv := strings.TrimSuffix(sub.Callee, "."+sub.Name)
+	found := ""
+	for _, c := range d.in.Facts.Calls {
+		if c.Path != sub.Path || !consumeNames[c.Name] || strings.TrimSuffix(c.Callee, "."+c.Name) != recv || c.Func == "" {
+			continue
+		}
+		if c.Func == sub.Func {
+			return sub.Func
+		}
+		if found == "" {
+			found = c.Func
+		}
+	}
+	if found != "" {
+		return found
+	}
+	return sub.Func
 }
 
 func (d *detector) funcName(id string) string {
@@ -1005,6 +1033,11 @@ var (
 	dbRecvRe = regexp.MustCompile(`(?i)(repository|repo|dao|^_?db$|dbcontext|_context$|^context$|^_?conn(?:ection)?$|^gdb$|^cursor$|^cur$|^session$|^engine$|^pool$|^tx$|jdbcTemplate|entityManager|prisma|knex|^sequelize$|datasource$|^db\b)`)
 )
 
+var (
+	pySessionOps = map[string]bool{"exec": true, "get": true, "scalars": true, "scalar": true, "execute": true, "query": true, "get_one": true}
+	pySessionRe  = regexp.MustCompile(`(?i)(?:^|\.)(?:db_?)?session\.\w+$|^db\.\w+$`)
+)
+
 // IsDBWrite reports whether a db outbound looks like a write.
 func IsDBWrite(name string) bool { return dbWriteNames[name] }
 
@@ -1199,6 +1232,15 @@ func (d *detector) outbounds() {
 			d.addOut(model.Outbound{Kind: model.OutDB, DB: dbk, Method: c.Name, Tables: []string{m[2]}, Access: access, FromFunc: c.Func, Resolved: dbk != "db", Evidence: ev})
 			continue
 		}
+		// SQLAlchemy / SQLModel sessions: «session.exec(select(Item))»,
+		// «session.get(Item, id)», «db.session.scalars(…)». A session is
+		// also what HTTP clients call theirs, so the call must name a model.
+		if strings.HasSuffix(c.Path, ".py") && pySessionOps[c.Name] && len(d.db.pyModels) > 0 && pySessionRe.MatchString(c.Callee) {
+			if tables, access, _ := d.dbTables(c, recv); len(tables) > 0 {
+				d.addOut(model.Outbound{Kind: model.OutDB, DB: repoDB, Method: c.Name, Tables: tables, Access: access, FromFunc: c.Func, Resolved: repoDB != "db", Evidence: ev})
+				continue
+			}
+		}
 		// Database access
 		if recv == "" && strings.Contains(c.Callee, ").") {
 			recv = chainRoot(c.Callee) // GORM: r.db.WithContext(ctx).First(&u)
@@ -1278,7 +1320,9 @@ func (d *detector) outbounds() {
 				}
 				if strings.EqualFold(name, r.Name) && !strings.HasPrefix(c.Callee, "super.") {
 					// Skip the server implementation calling itself.
-					if f, ok := d.funcs[c.Func]; ok && strings.EqualFold(f.Name, r.Name) && strings.Contains(f.Path, "rpc") {
+					// (In Go the receiver's type decides, below: «getProduct» in
+					// rpc.go calling the client's GetProduct is a call.)
+					if f, ok := d.funcs[c.Func]; ok && !strings.HasSuffix(c.Path, ".go") && strings.EqualFold(f.Name, r.Name) && strings.Contains(f.Path, "rpc") {
 						continue
 					}
 					if strings.HasSuffix(c.Path, ".go") && d.goNotStub(c, svc) {

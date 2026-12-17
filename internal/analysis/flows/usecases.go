@@ -169,5 +169,12 @@ func firstN(xs []string, n int) []string {
 }
 
 func isAccessor(n string) bool {
-	return len(n) > 3 && (strings.HasPrefix(n, "get") || strings.HasPrefix(n, "set")) && n[3] >= 'A' && n[3] <= 'Z'
+	// getX/setX, and GetX/SetX as Go and C# write them (the getters
+	// protobuf generates, say).
+	for _, p := range []string{"get", "set", "Get", "Set", "is", "Is", "has", "Has"} {
+		if len(n) > len(p) && strings.HasPrefix(n, p) && n[len(p)] >= 'A' && n[len(p)] <= 'Z' {
+			return true
+		}
+	}
+	return false
 }
