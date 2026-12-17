@@ -11,6 +11,7 @@ import (
 
 	"github.com/arturoeanton/repo-atlas/internal/analysis/inspect"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/model"
+	"github.com/arturoeanton/repo-atlas/internal/c4"
 )
 
 // TestLocalDir analyzes RA_DIR (debug helper; skipped otherwise).
@@ -70,6 +71,12 @@ func TestLocalDir(t *testing.T) {
 			}
 		}
 		fmt.Println("AUD-FLOWS", len(ws.Flows), "with>1 step", with)
+		// The C4 containers: what talks to what once a repo is opened into
+		// its deployables.
+		m := c4.Build(name, ws.Repos, ws.Topology, ws.Flows)
+		for _, r := range m.Rels {
+			fmt.Printf("AUD-C4 %s -> %s [%s] %s\n", r.From, r.To, r.Tech, r.Label)
+		}
 		return
 	}
 	for _, r := range ws.Repos {

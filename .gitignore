@@ -42,3 +42,6 @@ go.work.sum
 /bin/
 tools/csindex/bin/
 tools/csindex/obj/
+
+# Regression gate cache (cloned public repos, local baselines)
+.gate/
