@@ -48,14 +48,15 @@ type Result struct {
 type detector struct {
 	// extStubs are the variables that hold a gRPC client built from stubs of
 	// an external package: file -> variable -> service.
-	extStubs  map[string]map[string]string
-	in        Input
-	res       *Resolver
-	funcs     map[string]model.Function
-	byName    map[string][]model.Function
-	out       Result
-	seenEntry map[string]bool
-	imp       *importSDK // JS/TS, Python, JVM: SDKs by import (lazy)
+	springVals map[string]map[string]string
+	extStubs   map[string]map[string]string
+	in         Input
+	res        *Resolver
+	funcs      map[string]model.Function
+	byName     map[string][]model.Function
+	out        Result
+	seenEntry  map[string]bool
+	imp        *importSDK // JS/TS, Python, JVM: SDKs by import (lazy)
 	// namedConsumers: see flushNamedConsumers.
 	namedConsumers []model.Entry
 	seenOut        map[string]bool
@@ -1489,6 +1490,12 @@ func (d *detector) httpCall(c model.Call, recv string) (model.Outbound, bool) {
 			host, path, base = SplitURL(u)
 		} else if strings.HasPrefix(full, "${") && base == "" {
 			_, path, base = SplitURL(full) // the variable that holds the base
+		}
+	}
+	if host == "" && base != "" {
+		if full, found := d.springURL(c.Path, u, base); found {
+			u = full
+			host, path, base = SplitURL(u)
 		}
 	}
 	if host == "" && path == "" && base == "" || jq && host == "" && strings.Trim(path, "/") == "" {

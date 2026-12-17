@@ -98,6 +98,7 @@ bank-of-anthos AUD-C4 c:bank-of-anthos/frontend -> c:bank-of-anthos/contacts [HT
 bank-of-anthos AUD-C4 c:bank-of-anthos/frontend -> c:bank-of-anthos/ledgerwriter [HTTP] POST /transactions
 bank-of-anthos AUD-C4 c:bank-of-anthos/frontend -> c:bank-of-anthos/userservice [HTTP] POST /login, POST /users
 bank-of-anthos AUD-C4 c:bank-of-anthos/ledgermonolith -> infra:postgres/@bank-of-anthos [SQL] SQL · TRANSACTIONS
+bank-of-anthos AUD-C4 c:bank-of-anthos/ledgerwriter -> c:bank-of-anthos/balancereader [HTTP] GET /balances/{fromAcct}
 bank-of-anthos AUD-C4 c:bank-of-anthos/ledgerwriter -> infra:postgres/@bank-of-anthos [SQL] SQL · TRANSACTIONS
 bank-of-anthos AUD-C4 c:bank-of-anthos/transactionhistory -> infra:postgres/@bank-of-anthos [SQL] SQL · TRANSACTIONS
 bank-of-anthos AUD-C4 c:bank-of-anthos/userservice -> infra:postgres/@bank-of-anthos [SQL] SQL
