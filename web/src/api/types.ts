@@ -131,17 +131,21 @@ export interface TheoryResponse { base: TheoryBase; rule_sentence: string; ai: T
 
 export interface RepoHealth {
   repo: string; repo_id: number; lang: string; loc: number; avg_complexity: number | null; duplication_pct: number | null
-  coverage: number | null; outdated_deps: number | null; bus_factor: number | null; fan_in: number; fan_out: number; health: number; flags: string[]
+  coverage: number | null; coverage_source?: string; outdated_deps: number | null; bus_factor: number | null; fan_in: number; fan_out: number; health: number; flags: string[]
 }
 export interface Hotspot { repo: string; path: string; file: string; changes: number; complexity: number; score: number; relative: number }
-export interface DoraCard { key: string; label: string; value: number | null; display: string; level?: string; previous: number | null; delta?: string; better?: boolean; source: string; note?: string }
+export interface DoraCard { key: string; label: string; value: number | null; display: string; level?: string; previous: number | null; delta?: string; better?: boolean; source: string; note?: string; needs?: string; state?: MetricState; why?: string }
+/** ok: has data · parcial: some repos do · sin_conexion: the analysis did not read the source · sin_datos: it did, and there is not enough. */
+export type MetricState = 'ok' | 'parcial' | 'sin_conexion' | 'sin_datos'
+export interface MetricSource { key: 'code' | 'git' | 'github' | 'coverage'; label: string; feeds: string; state: MetricState; detail: string; with: number; total: number }
 export interface MetricsResponse {
-  code: { repos: RepoHealth[]; hotspots: Hotspot[]; thresholds: { avg_complexity: number; duplication_pct: number; coverage: number; bus_factor: number }; git_available: boolean }
+  code: { repos: RepoHealth[]; hotspots: Hotspot[]; thresholds: { avg_complexity: number; duplication_pct: number; coverage: number; bus_factor: number }; git_available: boolean; hotspot_days?: number }
   delivery: {
     period_days: number; dora: DoraCard[]; available: boolean; reason?: string
-    prs: { first_review_hours: number | null; cycle_days: number | null; avg_size: number | null; stale_open: number; stale_top_repo?: string; stale_top_count?: number; samples: number }
+    prs: { first_review_hours: number | null; cycle_days: number | null; avg_size: number | null; stale_open: number; stale_top_repo?: string; stale_top_count?: number; samples: number; needs?: string; state?: MetricState; why?: string }
   }
   teams: string[]; repos: string[]; delivery_errors?: Record<string, string>
+  sources?: MetricSource[]; can_upload?: boolean
 }
 
 export interface Package { id: string; name: string; dir: string; lang: string; layer: string; framework?: string; manifest: string; declared?: string[] }

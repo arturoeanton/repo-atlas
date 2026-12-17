@@ -64,6 +64,13 @@ type Card struct {
 	Better   *bool    `json:"better,omitempty"` // the change is an improvement
 	Source   string   `json:"source"`
 	Note     string   `json:"note,omitempty"`
+	// Needs says what feeds the indicator; State, whether it has it:
+	// "ok", "sin_conexion" (the analysis could not read GitHub) or
+	// "sin_datos" (it could, and there is not enough to compute it), with
+	// Why in words.
+	Needs string `json:"needs"`
+	State string `json:"state"`
+	Why   string `json:"why,omitempty"`
 }
 
 // PRFlow is the pull-request flow block.
@@ -75,6 +82,9 @@ type PRFlow struct {
 	StaleTopRepo     string   `json:"stale_top_repo,omitempty"`
 	StaleTopCount    int      `json:"stale_top_count,omitempty"`
 	Samples          int      `json:"samples"`
+	Needs            string   `json:"needs"`
+	State            string   `json:"state"`
+	Why              string   `json:"why,omitempty"`
 }
 
 // Delivery is the computed delivery block for a period.
@@ -88,12 +98,22 @@ type Delivery struct {
 
 var failureRe = regexp.MustCompile(`(?i)\b(revert|hotfix|rollback|roll back)\b`)
 
+// States of an indicator fed by an external source.
+const (
+	StateOK           = "ok"
+	StateNoConnection = "sin_conexion"
+	StateNoData       = "sin_datos"
+)
+
+// NoConnection explains an analysis that did not read the GitHub API.
+const NoConnection = "El análisis no leyó la API de GitHub: son repos de demostración o locales, o la sesión no tiene un token con acceso a ellos."
+
 // ComputeDelivery computes the DORA cards and PR flow for the period ending
 // at now, restricted to repos (nil = all).
 func ComputeDelivery(raw DeliveryRaw, now time.Time, days int, repos map[string]bool) Delivery {
 	d := Delivery{PeriodDays: days, Available: raw.Available}
 	if !raw.Available {
-		d.Reason = "Sin datos de GitHub: el análisis no tuvo acceso a la API (demo o sin token)."
+		d.Reason = NoConnection
 	}
 	in := func(r string) bool { return repos == nil || repos[r] }
 	period := time.Duration(days) * 24 * time.Hour
@@ -300,6 +320,50 @@ func ComputeDelivery(raw DeliveryRaw, now time.Time, days int, repos map[string]
 	if len(size) >= 3 {
 		v := math.Round(mean(size))
 		d.PRs.AvgSize = &v
+	}
+	// What each indicator is fed by, and why it is empty when it is.
+	inPeriod := func(xs []PR) int {
+		n := 0
+		for _, p := range xs {
+			if p.MergedAt != nil && within(*p.MergedAt, cur) {
+				n++
+			}
+		}
+		return n
+	}
+	merged, deployed := inPeriod(prs), count(cur)
+	needs := map[string]string{
+		"deploy_frequency":    "Deployments de GitHub; si no hay, releases; si no, ejecuciones de un workflow de despliegue.",
+		"lead_time":           "Pull requests fusionados (primer commit → despliegue que lo incluye, o → merge si no hay despliegues).",
+		"change_failure_rate": "Despliegues y pull requests de revert, hotfix o rollback fusionados después de cada uno.",
+		"time_to_restore":     "Issues de GitHub con la etiqueta de incidente, de abierto a cerrado.",
+	}
+	empty := map[string]string{
+		"deploy_frequency":    "GitHub está conectado, pero no hay deployments, releases ni ejecuciones de un workflow de despliegue en el periodo.",
+		"lead_time":           fmt.Sprintf("GitHub está conectado, pero hay %d pull requests fusionados en el periodo; hacen falta al menos 3.", merged),
+		"change_failure_rate": fmt.Sprintf("GitHub está conectado, pero hay %d despliegues en el periodo; hacen falta al menos 3.", deployed),
+		"time_to_restore":     "GitHub está conectado, pero ningún issue con la etiqueta de incidente se cerró en el periodo.",
+	}
+	for i := range d.DORA {
+		c := &d.DORA[i]
+		c.Needs = needs[c.Key]
+		switch {
+		case c.Value != nil:
+			c.State = StateOK
+		case !raw.Available:
+			c.State, c.Why = StateNoConnection, NoConnection
+		default:
+			c.State, c.Why = StateNoData, empty[c.Key]
+		}
+	}
+	d.PRs.Needs = "Pull requests de GitHub: fecha de la primera revisión, del merge y tamaño."
+	switch {
+	case d.PRs.Samples >= 3:
+		d.PRs.State = StateOK
+	case !raw.Available:
+		d.PRs.State, d.PRs.Why = StateNoConnection, NoConnection
+	default:
+		d.PRs.State, d.PRs.Why = StateNoData, fmt.Sprintf("GitHub está conectado, pero hay %d pull requests fusionados en el periodo; hacen falta al menos 3.", d.PRs.Samples)
 	}
 	for r, n := range stale {
 		if n > d.PRs.StaleTopCount || (n == d.PRs.StaleTopCount && r < d.PRs.StaleTopRepo) {

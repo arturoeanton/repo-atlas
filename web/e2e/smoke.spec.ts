@@ -44,7 +44,15 @@ test('recorrido del demo', async ({ page }) => {
 
   await tabs.getByRole('link', { name: 'Métricas' }).click()
   await expect(page.getByRole('heading', { name: /Métricas de ingeniería/ })).toBeVisible()
-  await expect(page.getByText(/sin datos suficientes/i).first()).toBeVisible()
+  // Demo repos: no GitHub API, no git history. The code metrics are there and each source says its state.
+  await expect(page.getByRole('heading', { name: 'De dónde sale cada métrica' })).toBeVisible()
+  await expect(page.getByRole('listitem', { name: 'Código' }).getByText('Disponible')).toBeVisible()
+  await expect(page.getByRole('listitem', { name: 'API de GitHub' }).getByText('Sin conexión')).toBeVisible()
+  await expect(page.getByText(/sin conexión a GitHub/i).first()).toBeVisible()
+  await expect(page.getByRole('rowheader', { name: 'invoices-core' })).toBeVisible()
+  await page.getByRole('button', { name: '12 meses' }).click()
+  await expect(page.getByRole('rowheader', { name: 'invoices-core' })).toBeVisible()
+  await page.screenshot({ path: process.env.METRICS_SHOT || 'test-results/metrics.png', fullPage: true })
 
   // Personas: who to ask (demo history with fictional people).
   await tabs.getByRole('link', { name: 'Personas' }).click()

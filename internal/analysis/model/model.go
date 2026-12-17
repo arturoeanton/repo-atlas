@@ -272,6 +272,14 @@ type Dispatch struct {
 	Confidence string `json:"confidence,omitempty"`
 }
 
+// Where a repo's coverage figure comes from (CodeMetrics.CoverageSource
+// starts with one of these).
+const (
+	CoverageFromRepo     = "informe en el repo"
+	CoverageFromArtifact = "artefacto de GitHub Actions"
+	CoverageFromUpload   = "informe cargado"
+)
+
 // Outbound kinds.
 const (
 	OutHTTP    = "http"
@@ -452,9 +460,13 @@ type Commit struct {
 
 // GitStats is the git-derived part of stage 8.
 type GitStats struct {
-	Available   bool           `json:"available"`
-	Commits     int            `json:"commits"`
-	Churn90     map[string]int `json:"churn_90d"`
+	Available bool           `json:"available"`
+	Commits   int            `json:"commits"`
+	Churn90   map[string]int `json:"churn_90d"`
+	// Churn30 and Churn365 are the same count over the other two periods
+	// the metrics view offers (absent in analyses made before they existed).
+	Churn30     map[string]int `json:"churn_30d,omitempty"`
+	Churn365    map[string]int `json:"churn_365d,omitempty"`
 	Authors90   map[string]int `json:"authors_90d"`
 	BusFactor   *int           `json:"bus_factor"`
 	Recent      []Commit       `json:"recent"`

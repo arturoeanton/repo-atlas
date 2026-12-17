@@ -450,14 +450,28 @@ func (s *Server) metrics(c fiber.Ctx) error {
 				rows = append(rows, r)
 			}
 		}
-		var hs []metrics.Hotspot
-		for _, h := range code.Hotspots {
-			if filter[h.Repo] {
-				hs = append(hs, h)
+		code.Repos = orEmptyRows(rows)
+		code.GitAvailable = false
+		for _, r := range w.Loaded.Result.Repos {
+			if filter[r.Repo.Name] && r.Git.Available {
+				code.GitAvailable = true
 			}
 		}
-		code.Repos, code.Hotspots = orEmptyRows(rows), orEmptyHot(hs)
 	}
+	// Coverage handed to the workspace wins over what the analysis found.
+	uploads, err := s.Store.CoverageReports(c.Context(), w.WS.ID)
+	if err != nil {
+		return err
+	}
+	over := map[string]metrics.CoverageOverride{}
+	for repo, u := range uploads {
+		if w.Allowed[repo] {
+			over[repo] = metrics.CoverageOverride{Pct: u.Pct, Source: model.CoverageFromUpload + " · " + u.At.Format("2006-01-02")}
+		}
+	}
+	code.Repos = metrics.ApplyCoverage(code.Repos, code.Thresholds, over)
+	// Hotspots over the chosen period, in the chosen repos.
+	code.Hotspots, code.HotspotDays = metrics.HotspotsFor(w.Loaded.Result.Repos, days, filter)
 	raw := metrics.DeliveryRaw{}
 	if w.Loaded.Data.Delivery != nil {
 		raw = *w.Loaded.Data.Delivery
@@ -476,19 +490,21 @@ func (s *Server) metrics(c fiber.Ctx) error {
 	for _, r := range w.Loaded.Result.Repos {
 		repoNames = append(repoNames, r.Repo.Name)
 	}
-	return c.JSON(fiber.Map{"code": code, "delivery": delivery, "teams": teamList, "repos": repoNames, "delivery_errors": raw.Errors})
+	errs := map[string]string{}
+	for r, e := range raw.Errors {
+		if filter == nil || filter[r] {
+			errs[r] = e
+		}
+	}
+	u := user(c)
+	return c.JSON(fiber.Map{"code": code, "delivery": delivery, "teams": teamList, "repos": repoNames, "delivery_errors": errs,
+		"sources":    metrics.BuildSources(w.Loaded.Result.Repos, code.Repos, raw, filter),
+		"can_upload": !w.WS.IsDemo && w.WS.OwnerID.Valid && w.WS.OwnerID.Int64 == u.ID})
 }
 
 func orEmptyRows(x []metrics.RepoHealth) []metrics.RepoHealth {
 	if x == nil {
 		return []metrics.RepoHealth{}
-	}
-	return x
-}
-
-func orEmptyHot(x []metrics.Hotspot) []metrics.Hotspot {
-	if x == nil {
-		return []metrics.Hotspot{}
 	}
 	return x
 }

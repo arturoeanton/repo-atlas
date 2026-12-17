@@ -74,3 +74,33 @@ func TestReadHostileLocalRepo(t *testing.T) {
 		t.Fatal("HeadSHA")
 	}
 }
+
+// Changes per file are counted over the three periods the metrics view offers.
+func TestChurnPerPeriod(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	gitT(t, dir, "", "init", "-q", "-b", "main")
+	now := time.Date(2026, 6, 30, 12, 0, 0, 0, time.UTC)
+	commit := func(file string, daysAgo int) {
+		t.Helper()
+		_ = os.WriteFile(filepath.Join(dir, file), []byte(time.Now().String()+file+string(rune('a'+daysAgo%26))), 0o644)
+		gitT(t, dir, "", "add", "-A")
+		when := now.AddDate(0, 0, -daysAgo).Format(time.RFC3339)
+		cmd := exec.Command("git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c", "--date", when)
+		cmd.Env = append(os.Environ(), "GIT_COMMITTER_DATE="+when)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	commit("a.go", 400)
+	commit("a.go", 200)
+	commit("a.go", 60)
+	commit("b.go", 10)
+	commit("a.go", 5)
+	st := Read(context.Background(), dir, now, 100)
+	if st.Churn30["a.go"] != 1 || st.Churn30["b.go"] != 1 || st.Churn90["a.go"] != 2 || st.Churn365["a.go"] != 3 || st.Churn365["b.go"] != 1 {
+		t.Fatalf("30=%v 90=%v 365=%v", st.Churn30, st.Churn90, st.Churn365)
+	}
+}

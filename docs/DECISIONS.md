@@ -43,7 +43,7 @@ Umbrales en rojo en la tabla de métricas: complejidad > 8, duplicación > 8 %, 
 
 ## Datos que no se inventan
 
-- **Cobertura**: solo si un workflow de Actions sube un artefacto lcov, Cobertura o JaCoCo. Si no, «—».
+- **Cobertura**: informe cargado por el dueño del workspace, artefacto de Actions o informe dentro del repo, en ese orden (lcov, Cobertura, JaCoCo, perfil de Go, Istanbul, JSON). Si no hay ninguno, «—» con el motivo. Cada cifra dice de dónde sale.
 - **Dependencias desactualizadas**: consultar registros (npm, Maven, NuGet, PyPI, Go proxy) sale del alcance del MVP, así que se muestra «—».
 - **DORA**: hacen falta ≥ 3 muestras en el período. Si no hay, la tarjeta dice «sin datos suficientes» y explica el motivo. Fuentes en orden: Deployments, Releases, workflow runs que coincidan con `METRICS_DEPLOY_WORKFLOW_REGEX`. Los incidentes son issues con la etiqueta `METRICS_INCIDENT_LABEL`.
 - **Hotspots, churn y bus factor**: requieren historial git. Los repos de `testdata` no son repos git propios: el demo se analiza sobre un historial sintético (ver «Personas»). Un repo local sin `.git` muestra «—» y su `commit_sha` es `content-<hash>` del contenido.
