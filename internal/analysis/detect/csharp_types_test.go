@@ -7,7 +7,7 @@ import (
 	"github.com/arturoeanton/repo-atlas/internal/analysis/model"
 )
 
-const siigoController = `using Siigo.Library.Contracts.Persistence.Transport;
+const acmeController = `using Acme.Library.Contracts.Persistence.Transport;
 [ApiController]
 [Route("api/cost-centers")]
 public class CostCentersController : ControllerBase {
@@ -28,14 +28,14 @@ func withIndex(t *testing.T, doc string) func(*Input) {
 	}
 	return func(in *Input) {
 		in.CS = ix
-		in.Config.Dependencies = []model.Dependency{{Name: "Siigo.Library.Contracts", Manifest: "x.csproj"}}
+		in.Config.Dependencies = []model.Dependency{{Name: "Acme.Library.Contracts", Manifest: "x.csproj"}}
 	}
 }
 
 // «_repo.QueryAsync» on a client from a NuGet package is not SQL to a
 // database: it is recorded as an external client, whatever the field is named.
 func TestRoslynExternalClientIsNotDB(t *testing.T) {
-	files := map[string]string{"Controllers/CostCentersController.cs": siigoController}
+	files := map[string]string{"Controllers/CostCentersController.cs": acmeController}
 	// Without the index the old syntactic rule fires (the bug).
 	before := runSrc(t, files)
 	db := 0
@@ -49,7 +49,7 @@ func TestRoslynExternalClientIsNotDB(t *testing.T) {
 	}
 	r := runSrcWith(t, files, withIndex(t, `{"version":1,"files":1,"calls":[
 		{"path":"Controllers/CostCentersController.cs","line":9,"name":"QueryAsync","recv":"IRepositoryClient","recv_kind":"external",
-		 "usings":["Siigo.Library.Contracts.Persistence.Transport"]},
+		 "usings":["Acme.Library.Contracts.Persistence.Transport"]},
 		{"path":"Controllers/CostCentersController.cs","line":9,"name":"QueryAsync","recv":"IRepositoryClient","recv_kind":"external"}]}`))
 	for _, o := range r.Outbounds {
 		if o.Kind == model.OutDB {
@@ -57,15 +57,15 @@ func TestRoslynExternalClientIsNotDB(t *testing.T) {
 		}
 	}
 	// One call is below the noise threshold (2): add a second call site.
-	files["Controllers/Other.cs"] = siigoController
+	files["Controllers/Other.cs"] = acmeController
 	r = runSrcWith(t, files, withIndex(t, `{"version":1,"files":2,"calls":[
-		{"path":"Controllers/CostCentersController.cs","line":9,"name":"QueryAsync","recv":"IRepositoryClient","recv_kind":"external","usings":["Siigo.Library.Contracts.Persistence.Transport"]},
-		{"path":"Controllers/Other.cs","line":9,"name":"QueryAsync","recv":"IRepositoryClient","recv_kind":"external","usings":["Siigo.Library.Contracts.Persistence.Transport"]}]}`))
+		{"path":"Controllers/CostCentersController.cs","line":9,"name":"QueryAsync","recv":"IRepositoryClient","recv_kind":"external","usings":["Acme.Library.Contracts.Persistence.Transport"]},
+		{"path":"Controllers/Other.cs","line":9,"name":"QueryAsync","recv":"IRepositoryClient","recv_kind":"external","usings":["Acme.Library.Contracts.Persistence.Transport"]}]}`))
 	if len(r.Clients) != 1 {
 		t.Fatalf("clientes: %+v", r.Clients)
 	}
 	c := r.Clients[0]
-	if c.Type != "IRepositoryClient" || c.Calls != 2 || c.Namespace != "Siigo.Library.Contracts.Persistence.Transport" || c.Package != "Siigo.Library.Contracts" || len(c.Evidence) != 2 {
+	if c.Type != "IRepositoryClient" || c.Calls != 2 || c.Namespace != "Acme.Library.Contracts.Persistence.Transport" || c.Package != "Acme.Library.Contracts" || len(c.Evidence) != 2 {
 		t.Fatalf("cliente: %+v", c)
 	}
 }

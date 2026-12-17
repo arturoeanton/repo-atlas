@@ -43,7 +43,7 @@ func TestReferences(t *testing.T) {
 func TestPublicOnlyCatalogSDKs(t *testing.T) {
 	for id, want := range map[string]bool{
 		"Azure.Messaging.ServiceBus": true, "StackExchange.Redis": true, "Temporalio": true, "AWSSDK.S3": true,
-		"Acme.Library.Secret": false, "Siigo.Library.Contracts": false, "../x": false, "": false,
+		"Acme.Library.Secret": false, "Acme.Library.Contracts": false, "../x": false, "": false,
 	} {
 		if Public(id) != want {
 			t.Errorf("Public(%q) = %v", id, !want)

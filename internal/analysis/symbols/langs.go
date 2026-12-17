@@ -207,7 +207,7 @@ func IsTestPath(p string) bool {
 		strings.Contains(lp, "/__tests__/") || strings.Contains(lp, ".tests/") {
 		return true
 	}
-	// .NET test projects: Siigo.Tests.Catalog/, Billing.UnitTests/,
+	// .NET test projects: Acme.Tests.Catalog/, Billing.UnitTests/,
 	// Api.IntegrationTests/, Foo.Test/.
 	dirs := strings.Split(lp, "/")
 	for _, d := range dirs[:len(dirs)-1] {

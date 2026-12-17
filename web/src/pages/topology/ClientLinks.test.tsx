@@ -6,7 +6,7 @@ import { ClientLinks } from './ClientLinks'
 
 const node = (repo: string): GraphNode => ({ id: `repo:${repo}`, kind: 'repo', label: repo, repo, subtitle: '', inputs: [], outputs: [], evidence: [], findings: [] })
 const client: TopologyClient = {
-  repo: 'catalog', type: 'IRepositoryClient', package: 'Siigo.Library.Contracts', methods: ['QueryAsync'], calls: 118,
+  repo: 'catalog', type: 'IRepositoryClient', package: 'Acme.Library.Contracts', methods: ['QueryAsync'], calls: 118,
   evidence: [{ repo: 'catalog', path: 'Controllers/A.cs', line: 73 }],
   suggest: { repo: 'DataGateway', key: 'DataGateway:BaseUri', evidence: { repo: 'catalog', path: 'appsettings.json', snippet: 'DataGateway:BaseUri = http://localhost:3003' } },
 }

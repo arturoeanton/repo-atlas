@@ -18,7 +18,7 @@ type Client struct {
 }
 
 // nameWords splits a repo or config name into lowercased words:
-// «Siigo.Microservice.DataGateway» → siigo, microservice, datagateway.
+// «Acme.Microservice.DataGateway» → acme, microservice, datagateway.
 func nameWords(s string) []string {
 	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
 		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
@@ -28,7 +28,7 @@ func nameWords(s string) []string {
 // SuggestTargets resolves where each repo's settings point. A key whose value
 // is a service address and whose first section names exactly one other repo
 // of the workspace («DataGateway:BaseUri = http://…» and a repo named
-// «Siigo.Microservice.DataGateway») is:
+// «Acme.Microservice.DataGateway») is:
 //   - a ConfigLink when the repo's code reads that section
 //     (GetSection("DataGateway"), DataGatewayOptions…): an edge with
 //     confidence «media», and the target of its package clients;

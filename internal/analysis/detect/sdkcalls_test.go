@@ -157,7 +157,7 @@ func TestCSLib(t *testing.T) {
 		usings     []string
 		kind       string
 	}{
-		{"ServiceBusSender", "ServiceBusSender", []string{"Azure.Messaging.ServiceBus", "Siigo.Library.Contracts"}, "servicebus"},
+		{"ServiceBusSender", "ServiceBusSender", []string{"Azure.Messaging.ServiceBus", "Acme.Library.Contracts"}, "servicebus"},
 		{"TemporalClient", "TemporalClient", []string{"Temporalio.Client"}, "temporal"},
 		{"IDatabase", "IDatabase", []string{"StackExchange.Redis"}, "redis"},
 		{"System.Net.Mail.SmtpClient", "SmtpClient", nil, "smtp"},
@@ -166,7 +166,7 @@ func TestCSLib(t *testing.T) {
 		{"Temporalio.Workflows.Workflow", "Workflow", nil, "temporal"},
 		{"Polly.Retry.RetryPolicy", "RetryPolicy", []string{"StackExchange.Redis"}, ""},
 		// a package type next to an SDK's using is not that SDK's
-		{"IRepositoryClient", "IRepositoryClient", []string{"Azure.Messaging.ServiceBus", "Siigo.Library.Contracts"}, ""},
+		{"IRepositoryClient", "IRepositoryClient", []string{"Azure.Messaging.ServiceBus", "Acme.Library.Contracts"}, ""},
 	}
 	for _, c := range cases {
 		l, ok := csLib(c.full, c.recv, c.usings)

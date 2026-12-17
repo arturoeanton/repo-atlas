@@ -14,9 +14,9 @@ func catalogRepos(code string) []model.RepoResult {
 		"Api.Tests/Integration/E2E.cs": []byte(`var c = new Dictionary<string,string>{ ["DataGateway:BaseUri"] = "http://x" };`),
 	}
 	inv := model.Inventory{}
-	cat := model.RepoResult{Repo: model.RepoRef{Name: "Siigo.X.Catalog"}, Config: config.Parse("Siigo.X.Catalog", inv, src),
-		Clients: []model.ExternalClient{{Type: "IRepositoryClient", Calls: 3, Methods: []string{"QueryAsync"}, Evidence: []model.Evidence{{Repo: "Siigo.X.Catalog", Path: "Api/C.cs", Line: 9}}}}}
-	gw := model.RepoResult{Repo: model.RepoRef{Name: "Siigo.Microservice.DataGateway"}}
+	cat := model.RepoResult{Repo: model.RepoRef{Name: "Acme.X.Catalog"}, Config: config.Parse("Acme.X.Catalog", inv, src),
+		Clients: []model.ExternalClient{{Type: "IRepositoryClient", Calls: 3, Methods: []string{"QueryAsync"}, Evidence: []model.Evidence{{Repo: "Acme.X.Catalog", Path: "Api/C.cs", Line: 9}}}}}
+	gw := model.RepoResult{Repo: model.RepoRef{Name: "Acme.Microservice.DataGateway"}}
 	return []model.RepoResult{cat, gw}
 }
 
@@ -27,13 +27,13 @@ func TestConfigLinkFromCode(t *testing.T) {
 	repos := catalogRepos(`builder.Services.AddHttpClient(nameof(DataGatewayHealthCheck), (sp, c) => c.BaseAddress = new Uri(o.BaseUri));`)
 	SuggestTargets(repos)
 	c := repos[0].Clients[0]
-	if c.Target != "Siigo.Microservice.DataGateway" || c.TargetBy != model.TargetByCode || c.Suggest != nil {
+	if c.Target != "Acme.Microservice.DataGateway" || c.TargetBy != model.TargetByCode || c.Suggest != nil {
 		t.Fatalf("client = %+v", c)
 	}
 	topo := Build(repos)
 	var e *Edge
 	for i := range topo.Edges {
-		if topo.Edges[i].From == "repo:Siigo.X.Catalog" && topo.Edges[i].To == "repo:Siigo.Microservice.DataGateway" {
+		if topo.Edges[i].From == "repo:Acme.X.Catalog" && topo.Edges[i].To == "repo:Acme.Microservice.DataGateway" {
 			e = &topo.Edges[i]
 		}
 	}
@@ -57,11 +57,11 @@ func TestConfigLinkOnlySuggestedWithoutCode(t *testing.T) {
 	repos := catalogRepos(`return ErrorResult(503, "UNAVAILABLE");`)
 	SuggestTargets(repos)
 	c := repos[0].Clients[0]
-	if c.Target != "" || c.Suggest == nil || c.Suggest.Repo != "Siigo.Microservice.DataGateway" {
+	if c.Target != "" || c.Suggest == nil || c.Suggest.Repo != "Acme.Microservice.DataGateway" {
 		t.Fatalf("client = %+v", c)
 	}
 	for _, e := range Build(repos).Edges {
-		if e.To == "repo:Siigo.Microservice.DataGateway" {
+		if e.To == "repo:Acme.Microservice.DataGateway" {
 			t.Fatalf("edge without confirmation or code: %+v", e)
 		}
 	}
