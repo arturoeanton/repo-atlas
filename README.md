@@ -235,6 +235,8 @@ Muestra los endpoints, las llamadas salientes, los flujos y, opcionalmente, los 
 
 **Desplegables.** Un repo puede construir varios programas (una API y un worker, un servidor y su aplicación web). RepoAtlas los reconoce por lo que los declara ejecutables —un proyecto .NET web o con `OutputType Exe`, un `package main` de Go, un directorio con Dockerfile y manifiesto propio— y reparte entre ellos los puntos de entrada, las bases y los sistemas que usa el código de cada uno.
 
+**C4.** El mapa de arquitectura dibuja los tres niveles de C4 con lo que el análisis leyó del código: **Contexto** (el sistema, quién lo usa y los sistemas externos), **Contenedores** (cada desplegable, sus bases, cachés, buckets y colas) y **Componentes** (las clases y archivos que cruzan los flujos de un contenedor). El modelo se exporta a **Structurizr DSL** (`/api/export/c4?workspace=…&format=structurizr`) y a **Mermaid C4** por nivel (`format=mermaid&level=context|containers|components&container=…`). La vista **Datos** muestra una fila por almacén con quién lo lee y lo escribe, y marca las bases compartidas y las tablas que un servicio lee de otro.
+
 Además detecta:
 - **Configuración**: compose, k8s, `.env.example`, `application.yml` y `appsettings.json`, para saber a qué servicio apunta cada URL.
 - **Dueños**: CODEOWNERS.
