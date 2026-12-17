@@ -18,6 +18,8 @@ export interface Layout { boxes: Map<string, Box>; routes: Map<string, Route> }
 let elkP: Promise<{ layout: (g: ElkNode) => Promise<ElkNode> }> | undefined
 const getElk = () => (elkP ??= import('elkjs/lib/elk.bundled.js').then((m) => new m.default()))
 
+const MAX_LAYER_GAP = 280
+
 export const labelWidth = (text: string, mono?: boolean) => Math.ceil(text.length * (mono ? 7.3 : 7) + 8)
 
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
@@ -60,13 +62,17 @@ export async function layeredLayout(nodes: { id: string; w: number; h: number }[
   const used = new Set<string>()
   const es = edges.filter((e) => ids.has(e.from) && ids.has(e.to) && e.from !== e.to)
   for (const e of es) { used.add(e.from); used.add(e.to) }
+  // The gap between layers holds the widest label, so none ends under a node.
+  const horizontal = (opts.direction ?? 'RIGHT') === 'RIGHT'
+  const widest = Math.max(0, ...es.map((e) => (e.label ? labelWidth(e.label, e.mono) : 0)))
+  const layerGap = Math.max(opts.layerGap ?? 112, horizontal ? Math.min(widest + 48, MAX_LAYER_GAP) : 0)
   const graph: ElkNode = {
     id: 'root',
     layoutOptions: {
       'elk.algorithm': 'layered',
       'elk.direction': opts.direction ?? 'RIGHT',
       ...(opts.mergeEdges ? { 'elk.layered.mergeEdges': 'true' } : {}),
-      'elk.layered.spacing.nodeNodeBetweenLayers': String(opts.layerGap ?? 112),
+      'elk.layered.spacing.nodeNodeBetweenLayers': String(layerGap),
       'elk.spacing.nodeNode': String(opts.nodeGap ?? 88),
       'elk.spacing.edgeEdge': '14',
       'elk.spacing.edgeNode': '20',
