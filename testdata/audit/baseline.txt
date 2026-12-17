@@ -19,7 +19,7 @@ eShop AUD-C4 c:eShop/Ordering.API -> infra:rabbitmq [RabbitMQ] publica OrderStar
 eShop AUD-C4 c:eShop/PaymentProcessor -> infra:rabbitmq [RabbitMQ] publica OrderPaymentSucceededIntegrationEvent, OrderPaymentFailedIntegrationEvent; consume OrderStatusChangedToStockConfirmedIntegrationEvent
 eShop AUD-C4 c:eShop/WebApp -> c:eShop/Basket.API [gRPC] Basket.GetBasket, Basket.DeleteBasket, Basket.UpdateBasket, …
 eShop AUD-C4 c:eShop/WebApp -> c:eShop/Catalog.API [HTTP] GET /api/catalog/items/{id}, GET /api/catalog/items/by, GET /api/catalog/items/withsemanticrelevance
-eShop AUD-C4 c:eShop/WebApp -> c:eShop/Ordering.API [HTTP] GET /api/Orders
+eShop AUD-C4 c:eShop/WebApp -> c:eShop/Ordering.API [HTTP] GET /api/Orders, POST /api/Orders
 eShop AUD-C4 c:eShop/WebApp -> infra:rabbitmq [RabbitMQ] consume OrderStatusChangedToShippedIntegrationEvent, OrderStatusChangedToCancelledIntegrationEvent, OrderStatusChangedToSubmittedIntegrationEvent
 eShop AUD-C4 c:eShop/WebhookClient -> c:eShop/Webhooks.API [HTTP] POST /api/webhooks, GET /api/webhooks
 eShop AUD-C4 c:eShop/Webhooks.API -> infra:postgres/webhooksdb [SQL] SQL · Subscriptions, IntegrationEventLogEntry

@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -79,8 +80,12 @@ type detector struct {
 	// classes by name and by base (inherited routes), built on first use
 	classByName map[string][]model.Class
 	subclasses  map[string][]model.Class
-	gen         map[string]bool      // path -> generated code (lazy)
-	busFiles    map[string]bool      // C# files that implement the repo's own bus (lazy)
+	gen         map[string]bool // path -> generated code (lazy)
+	busFiles    map[string]bool // C# files that implement the repo's own bus (lazy)
+	// csReqMakers: C# functions of the repo that build an HttpRequestMessage
+	// from their parameters, by name (nil until asked).
+	csReqMakers map[string]bool
+	csOptSect   map[string]string    // options class -> section of the settings
 	jsInst      map[string]string    // JS client instance (axios.create…) -> its base address
 	jsWrap      map[string]jsWrapper // JS function that makes the request for its callers
 	jsGenBase   string               // base address given to the generated OpenAPI client
@@ -205,12 +210,48 @@ func Run(in Input) Result {
 		isClient[c.Type] = true
 	}
 	kept := d.out.ClientCalls[:0]
+	have := map[string]bool{}
 	for _, cc := range d.out.ClientCalls {
 		if isClient[cc.Type] {
 			kept = append(kept, cc)
+			have[fmt.Sprintf("%s|%d|%s", cc.FromFunc, cc.Evidence.Line, cc.Method)] = true
 		}
 	}
 	d.out.ClientCalls = kept
+	// Every call on a client counts, whatever its method is called
+	// («QueryReferenceAsync», «SendAsync»): the compiler says the receiver is
+	// that type. The names of data access only decided which types are
+	// clients.
+	if len(isClient) > 0 && d.in.CS != nil {
+		for _, c := range d.in.Facts.Calls {
+			if !strings.HasSuffix(c.Path, ".cs") || c.New || c.Func == "" || d.generated(c.Path) || symbols.IsTestPath(c.Path) {
+				continue
+			}
+			k := fmt.Sprintf("%s|%d|%s", c.Func, c.Line, c.Name)
+			if have[k] {
+				continue
+			}
+			ci, ok := d.in.CS.Lookup(c.Path, c.Line, c.Name)
+			if !ok {
+				continue
+			}
+			// The receiver itself, not what a call on it returns
+			// («(await _repo.QueryAsync(q)).DataAsList()»).
+			if typ := ci.Recv; ci.RecvKind == csindex.KindExternal && isClient[typ] {
+				have[k] = true
+				d.out.ClientCalls = append(d.out.ClientCalls, model.ClientCall{Type: typ, Method: c.Name, FromFunc: c.Func, Evidence: d.ev(c.Path, c.Line)})
+				for i := range d.out.Clients {
+					if cl := &d.out.Clients[i]; cl.Type == typ {
+						cl.Calls++
+						if !slices.Contains(cl.Methods, c.Name) {
+							cl.Methods = append(cl.Methods, c.Name)
+							sort.Strings(cl.Methods)
+						}
+					}
+				}
+			}
+		}
+	}
 	return d.out
 }
 
@@ -1383,6 +1424,9 @@ func (d *detector) httpCall(c model.Call, recv string) (model.Outbound, bool) {
 	ownOK := false
 	if isJSPath(c.Path) {
 		own, method, prefix, ownOK = d.jsClientCall(c, recv)
+	}
+	if strings.HasSuffix(c.Path, ".cs") {
+		own, method, ownOK = d.csRequestMessage(c)
 	}
 	if strings.HasSuffix(c.Path, ".dart") {
 		if own, ownOK = dartURL(c, recv); ownOK {

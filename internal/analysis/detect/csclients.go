@@ -56,6 +56,23 @@ func (d *detector) csAddress(expr string) string {
 	return ""
 }
 
+// csArgs returns the text of an argument list from just after its opening
+// parenthesis to the one that closes it (bounded).
+func csArgs(src string, from int) string {
+	depth := 1
+	for i := from; i < len(src) && i < from+3000; i++ {
+		switch src[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth == 0 {
+				return src[from:i]
+			}
+		}
+	}
+	return src[from:min(len(src), from+500)]
+}
+
 var csIdentRe = regexp.MustCompile(`^[A-Za-z_][\w.]*$`)
 
 // csRegistrations reads the startup registrations of the C# programs: gRPC
@@ -74,8 +91,14 @@ func (d *detector) csRegistrations() {
 		}
 		line := func(off int) int { return 1 + strings.Count(src[:off], "\n") }
 		for _, m := range csTypedHTTPRe.FindAllStringSubmatchIndex(src, -1) {
-			if a := csBaseAddrRe.FindStringSubmatch(src[m[6]:m[7]]); a != nil {
-				if addr := d.csAddress(a[1]); addr != "" {
+			// A lambda with a block has statements: the whole argument list.
+			reg := csArgs(src, m[6])
+			if a := csBaseAddrRe.FindStringSubmatch(reg); a != nil {
+				addr := d.csAddress(a[1])
+				if addr == "" {
+					addr = d.csOptionAddress(a[1], reg)
+				}
+				if addr != "" {
 					d.csHTTP[lastSeg(src[m[4]:m[5]])] = addr
 					if m[2] >= 0 {
 						d.csHTTP[lastSeg(src[m[2]:m[3]])] = addr
@@ -130,12 +153,135 @@ func (d *detector) csRegistrations() {
 	}
 }
 
+var (
+	csOptTypeRe = regexp.MustCompile(`IOptions(?:Monitor|Snapshot)?\s*<\s*([\w.]+)\s*>`)
+	csOptPropRe = regexp.MustCompile(`^_?\w+(?:\s*\.\s*(?:Value|CurrentValue))?\s*\.\s*(\w+)\b`)
+	// AddOptions<T>().BindConfiguration(X), Configure<T>(cfg.GetSection(X)),
+	// cfg.GetSection(X).Get<T>(): the section of the settings T is read from.
+	csOptBindRe = regexp.MustCompile(`(?:AddOptions|Configure)\s*<\s*([\w.]+)\s*>\s*\(\s*[^;]{0,120}?(?:BindConfiguration|GetSection)\s*\(\s*("[^"]+"|[\w.]+)\s*\)|GetSection\s*\(\s*("[^"]+"|[\w.]+)\s*\)\s*\.\s*Get\s*<\s*([\w.]+)\s*>`)
+)
+
+// csOptionSections maps each options class to the section of the settings
+// the program binds it to.
+func (d *detector) csOptionSections() map[string]string {
+	if d.csOptSect != nil {
+		return d.csOptSect
+	}
+	d.csOptSect = map[string]string{}
+	for p, b := range d.in.Sources {
+		if !strings.HasSuffix(p, ".cs") || symbols.IsTestPath(p) || d.generated(p) {
+			continue
+		}
+		for _, m := range csOptBindRe.FindAllStringSubmatch(string(b), -1) {
+			typ, sec := m[1], m[2]
+			if typ == "" {
+				typ, sec = m[4], m[3]
+			}
+			if strings.HasPrefix(sec, `"`) {
+				sec = strings.Trim(sec, `"`)
+			} else if v, ok := d.res.Ident(sec, ""); ok {
+				sec = v // InventoryApiOptions.SectionName
+			} else {
+				continue
+			}
+			if sec != "" && !strings.ContainsAny(sec, " ${") {
+				d.csOptSect[lastSeg(typ)] = sec
+			}
+		}
+	}
+	return d.csOptSect
+}
+
+// csOptionAddress resolves an address read from an options object
+// («opts.BaseUrl», «_options.Value.BaseUrl») to the setting it is bound to:
+// the value the settings files give, or the name of the setting when they
+// only give a developer's loopback address. ctx is the code around it, which
+// must name exactly one options type.
+func (d *detector) csOptionAddress(expr, ctx string) string {
+	m := csOptPropRe.FindStringSubmatch(strings.TrimSpace(expr))
+	if m == nil {
+		return ""
+	}
+	typ := ""
+	for _, t := range csOptTypeRe.FindAllStringSubmatch(ctx, -1) {
+		if n := lastSeg(t[1]); typ == "" {
+			typ = n
+		} else if typ != n {
+			return "" // several options in sight: which one is not known
+		}
+	}
+	if typ == "" {
+		return ""
+	}
+	sec := d.csOptionSections()[typ]
+	if sec != "" {
+		if v, ok := d.res.envValue(sec + ":" + m[1]); ok {
+			if host, _, _ := SplitURL(v); host != "" && !loopbackHost(host) {
+				return csSchemeRe.ReplaceAllString(v, "$1")
+			}
+		}
+	}
+	// What the options class itself gives the property when nothing sets it.
+	for _, c := range d.res.consts[m[1]] {
+		if c.Func != "" || !d.res.classes[c.Path][strings.ToLower(typ)] {
+			continue
+		}
+		if v, ok := d.res.constValue(c); ok {
+			if host, _, _ := SplitURL(v); host != "" && !loopbackHost(host) {
+				return v
+			}
+		}
+	}
+	if sec == "" {
+		return ""
+	}
+	return "${" + sec + ":" + m[1] + "}"
+}
+
+func loopbackHost(h string) bool {
+	h = stripPort(strings.ToLower(h))
+	return h == "localhost" || h == "127.0.0.1" || h == "0.0.0.0" || h == "::1" || h == "[::1]" || h == "host.docker.internal"
+}
+
+// csOwnBaseAddresses reads the address a client class gives its own
+// HttpClient («_httpClient.BaseAddress = new Uri(_options.Value.BaseUrl)» in
+// its constructor), when no registration already said it.
+func (d *detector) csOwnBaseAddresses() {
+	if d.csHTTP == nil {
+		d.csHTTP = map[string]string{}
+	}
+	byPath := map[string][]string{}
+	for _, c := range d.in.Facts.Classes {
+		if strings.HasSuffix(c.Path, ".cs") {
+			byPath[c.Path] = append(byPath[c.Path], c.Name)
+		}
+	}
+	for p, b := range d.in.Sources {
+		if len(byPath[p]) != 1 || symbols.IsTestPath(p) || d.generated(p) {
+			continue // one class per file: whose client it is, is not in doubt
+		}
+		src := string(b)
+		if strings.Contains(src, "AddHttpClient") {
+			continue // a startup file: read as registrations
+		}
+		a := csBaseAddrRe.FindStringSubmatch(src)
+		if a == nil || d.csHTTP[byPath[p][0]] != "" {
+			continue
+		}
+		addr := d.csAddress(a[1])
+		if addr == "" {
+			addr = d.csOptionAddress(a[1], src)
+		}
+		if addr != "" {
+			d.csHTTP[byPath[p][0]] = addr
+		}
+	}
+}
+
 // csClientHosts gives the calls of typed and named HttpClients the address
 // their registration declares.
 func (d *detector) csClientHosts() {
-	if len(d.csHTTP) == 0 && len(d.csHTTPNamed) == 0 {
-		return
-	}
+	d.csOwnBaseAddresses()
 	// A class that asks the factory for a named client uses that address.
 	named := map[string]string{} // path -> address
 	for p, b := range d.in.Sources {
@@ -157,6 +303,13 @@ func (d *detector) csClientHosts() {
 		if f, ok := d.funcs[o.FromFunc]; ok && d.csHTTP[f.Class] != "" {
 			addr = d.csHTTP[f.Class]
 		}
+		// «$"{_options.Value.BaseUrl}/series/{id}"»: the options the class
+		// receives say which setting that is.
+		opt := false
+		if addr == "" && o.BaseRef != "" && csOptPropRe.MatchString(o.BaseRef) && strings.Contains(o.BaseRef, ".") {
+			addr = d.csOptionAddress(o.BaseRef, string(d.in.Sources[o.Evidence.Path]))
+			opt = addr != ""
+		}
 		if addr == "" {
 			continue
 		}
@@ -164,11 +317,14 @@ func (d *detector) csClientHosts() {
 		switch {
 		case host != "":
 			o.Host, o.Resolved = host, true
+			if opt {
+				o.BaseRef = ""
+			}
 			if b := strings.Trim(base, "/"); b != "" && !strings.HasPrefix(strings.Trim(o.Route, "/"), b) {
 				o.Route = DisplayRoute("/" + b + "/" + strings.TrimLeft(o.Route, "/"))
 				o.RouteKey = NormalizeRoute(o.Route)
 			}
-		case ref != "" && o.BaseRef == "":
+		case ref != "" && (o.BaseRef == "" || opt):
 			o.BaseRef = ref
 		}
 	}
