@@ -66,13 +66,17 @@ func TestRunAgySandbox(t *testing.T) {
 	t.Setenv("APP_SECRET_KEY", "s3cr3t-app-key")
 	t.Setenv("DATABASE_URL", "postgres://u:p@h/db")
 	t.Setenv("AGY_BRIDGE_TOKEN", "bridge-token")
+	// A connection under any other name is just as secret.
+	t.Setenv("TEST_DATABASE_URL", "postgres://u:p@h/test")
+	t.Setenv("REPORTING_DSN", "host=h password=dsn-pass")
+	t.Setenv("UPSTREAM", "https://svc:url-pass@internal.example/x")
 	out, err := RunAgy(context.Background(), bin, "", "", 10*time.Second, "hola", nil)
 	if err != nil || out != "hola" {
 		t.Fatalf("out %q err %v", out, err)
 	}
 	b, _ := os.ReadFile(log)
 	s := string(b)
-	for _, bad := range []string{"s3cr3t-app-key", "postgres://", "bridge-token"} {
+	for _, bad := range []string{"s3cr3t-app-key", "postgres://", "bridge-token", "dsn-pass", "url-pass"} {
 		if strings.Contains(s, bad) {
 			t.Errorf("agy recibió %q en su entorno", bad)
 		}
