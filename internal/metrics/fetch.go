@@ -8,13 +8,12 @@ import (
 	"io"
 	"net/http"
 	"regexp"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	gh "github.com/google/go-github/v93/github"
 
+	"github.com/arturoeanton/repo-atlas/internal/analysis/coverage"
 	"github.com/arturoeanton/repo-atlas/internal/github"
 )
 
@@ -233,10 +232,6 @@ func fetchIncidents(ctx context.Context, c *github.Client, r RepoID, o FetchOpti
 
 var (
 	coverageArtifactRe = regexp.MustCompile(`(?i)coverage|lcov|jacoco|cobertura`)
-	lcovLF             = regexp.MustCompile(`(?m)^LF:(\d+)`)
-	lcovLH             = regexp.MustCompile(`(?m)^LH:(\d+)`)
-	coberturaRe        = regexp.MustCompile(`<coverage[^>]*\sline-rate="([0-9.]+)"`)
-	jacocoRe           = regexp.MustCompile(`<counter type="LINE" missed="(\d+)" covered="(\d+)"/>\s*(?:<counter[^>]*/>\s*)*</report>`)
 )
 
 // FetchCoverage reads the newest coverage report published as a GitHub
@@ -294,36 +289,6 @@ func ParseCoverageZip(data []byte) *float64 {
 	return nil
 }
 
-// ParseCoverage parses one lcov, Cobertura or JaCoCo report (line coverage %).
-func ParseCoverage(name string, b []byte) *float64 {
-	s := string(b)
-	round := func(v float64) *float64 { v = float64(int(v*10+0.5)) / 10; return &v }
-	if strings.HasSuffix(name, ".info") || strings.Contains(s, "\nLF:") {
-		lf, lh := 0, 0
-		for _, m := range lcovLF.FindAllStringSubmatch(s, -1) {
-			n, _ := strconv.Atoi(m[1])
-			lf += n
-		}
-		for _, m := range lcovLH.FindAllStringSubmatch(s, -1) {
-			n, _ := strconv.Atoi(m[1])
-			lh += n
-		}
-		if lf > 0 {
-			return round(float64(lh) * 100 / float64(lf))
-		}
-	}
-	if m := coberturaRe.FindStringSubmatch(s); m != nil {
-		v, err := strconv.ParseFloat(m[1], 64)
-		if err == nil {
-			return round(v * 100)
-		}
-	}
-	if m := jacocoRe.FindStringSubmatch(s); m != nil {
-		missed, _ := strconv.Atoi(m[1])
-		covered, _ := strconv.Atoi(m[2])
-		if missed+covered > 0 {
-			return round(float64(covered) * 100 / float64(missed+covered))
-		}
-	}
-	return nil
-}
+// ParseCoverage parses one coverage report (line coverage %): see the
+// coverage package for the formats.
+func ParseCoverage(name string, b []byte) *float64 { return coverage.Parse(name, b) }

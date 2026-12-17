@@ -1,9 +1,10 @@
 import { useParams, useSearchParams } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { useMetrics, useWorkspace } from '../api/client'
 import type { WorkspaceInfo } from '../api/types'
 import { WorkspaceLayout } from '../components/WorkspaceLayout'
 import { Loading } from './theory/ui'
-import { DoraCards, Hotspots, PRFlow, RepoHealthTable } from './metrics/sections'
+import { DoraCards, Hotspots, PRFlow, RepoHealthTable, Sources } from './metrics/sections'
 import { QueryError } from '../components/Status'
 
 const PERIODS = [
@@ -28,6 +29,7 @@ function MetricsBody({ ws }: { ws: WorkspaceInfo & { result_id: number } }) {
   const period = PERIODS.find((p) => p.value === params.get('period'))?.value ?? '90'
   const repo = params.get('repos') ?? ''
   const team = params.get('team') ?? ''
+  const qc = useQueryClient()
   const q = useMetrics(workspace, ws.result_id, { period, repos: repo, team })
   // Workspace info stays stable while filters change; fall back to the metrics lists.
   const info = useWorkspace(workspace).data
@@ -62,12 +64,14 @@ function MetricsBody({ ws }: { ws: WorkspaceInfo & { result_id: number } }) {
       {q.isError && <QueryError error={q.error} onRetry={() => void q.refetch()} what="las métricas" />}
       {q.data && (
         <>
+          <Sources sources={q.data.sources} />
           <DoraCards delivery={q.data.delivery} errors={q.data.delivery_errors} />
           <div className="ra-split">
-            <Hotspots code={q.data.code} />
+            <Hotspots code={q.data.code} periodDays={q.data.delivery.period_days} />
             <PRFlow delivery={q.data.delivery} />
           </div>
-          <RepoHealthTable code={q.data.code} />
+          <RepoHealthTable code={q.data.code} workspace={workspace} canUpload={q.data.can_upload}
+            onChange={() => void qc.invalidateQueries({ predicate: (x) => x.queryKey[0] === 'ws' && x.queryKey[1] === workspace && String(x.queryKey[3] ?? '').startsWith('metrics') })} />
         </>
       )}
     </>

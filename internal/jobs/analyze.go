@@ -491,7 +491,10 @@ func analyze(ctx context.Context, d *Deps, a db.Analysis, p *progress) (*pipelin
 			for i := range ws.Repos {
 				r := &ws.Repos[i]
 				if dbr := byName[r.Repo.Name]; !dbr.IsDemo {
-					r.Code.Coverage = metrics.FetchCoverage(ctx, client, metrics.RepoID{Owner: dbr.Owner, Name: dbr.Name})
+					// The report CI published is newer than one committed to the repo.
+					if v := metrics.FetchCoverage(ctx, client, metrics.RepoID{Owner: dbr.Owner, Name: dbr.Name}); v != nil {
+						r.Code.Coverage, r.Code.CoverageSource = v, model.CoverageFromArtifact
+					}
 					r.Code.Health, r.Code.HealthDetail = codemetrics.Health(r.Code, r.Git, allFindings(*r))
 				}
 			}

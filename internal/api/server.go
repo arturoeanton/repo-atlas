@@ -148,6 +148,7 @@ func (s *Server) App() *fiber.App {
 	ws.Get("/theory", s.theory)
 	ws.Post("/theory/ai", s.rateLimit("ai"), s.theoryAI)
 	ws.Get("/metrics", s.metrics)
+	ws.Put("/coverage", s.setCoverage)
 	ws.Get("/people", s.people)
 	ws.Get("/people/line", s.peopleLine)
 	ws.Get("/people/file", s.peopleFile)

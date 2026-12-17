@@ -178,6 +178,9 @@ export const useMetrics = (slug: string, rid: number | undefined, params: Record
   const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString()
   return useQuery(wsQuery<T.MetricsResponse>(slug, rid, `metrics${qs ? `?${qs}` : ''}`))
 }
+/** Hands the line coverage of a repo to the workspace: a report's text, a percentage, or neither to remove it. */
+export const setCoverage = (slug: string, body: { repo: string; name?: string; report?: string; pct?: number }) =>
+  api<{ repo: string; coverage: number | null }>(`${ws(slug)}/coverage`, { method: 'PUT', body: JSON.stringify(body) })
 export const usePackages = (repo: string) => useQuery({ queryKey: ['packages', repo], queryFn: () => api<T.PackagesResponse>(`/api/repos/${encodeURIComponent(repo)}/packages`) })
 
 export const fetchFile = (repo: string, path: string, start?: number, end?: number, reveal?: boolean) =>

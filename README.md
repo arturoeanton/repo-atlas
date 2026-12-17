@@ -198,6 +198,29 @@ En cualquier vista de un workspace, **Exportar informe** (arriba a la derecha) b
 
 Los diagramas por vista (SVG, PNG, Mermaid) siguen en **Exportar**.
 
+## Métricas: qué sale de dónde
+
+La vista de Métricas dice, arriba, de qué fuente sale cada grupo y si el análisis la tuvo (`Disponible`, `Parcial`, `Sin conexión`, `Sin datos`):
+
+| Fuente | Alimenta | Necesita |
+|---|---|---|
+| Código | LOC, complejidad media, duplicación, acoplamiento (entra / sale) | Nada: se calcula del código analizado |
+| Historial de git | Hotspots (cambios × complejidad, sobre 30, 90 o 365 días) y bus factor | Que el repo sea un clon de git; sin llamadas externas |
+| API de GitHub | DORA (frecuencia de despliegue, lead time, tasa de fallo, tiempo de restauración) y flujo de pull requests | Sesión de GitHub o token con lectura de los repos |
+| Informes de cobertura | Columna Cobertura | Un informe (abajo) |
+
+Sin token ni informes, las dos primeras filas funcionan igual y cada tarjeta vacía dice qué le falta: no es lo mismo «sin conexión a GitHub» que «conectado, pero hay 2 despliegues en el periodo y hacen falta 3».
+
+**DORA**: despliegues = Deployments de GitHub; si no hay, Releases; si no, ejecuciones de workflows cuyo nombre cumpla `DEPLOY_WORKFLOW_RE`. Incidentes = issues con la etiqueta `INCIDENT_LABEL` (por defecto `incident`).
+
+**Cobertura**, en este orden:
+
+1. Un informe cargado por el dueño del workspace: en la vista (debajo de la tabla) o con `PUT /api/workspaces/:ws/coverage` y cuerpo `{"repo": "api", "name": "lcov.info", "report": "<texto del informe>"}` o `{"repo": "api", "pct": 83.5}`; `{"repo": "api"}` lo quita. Del informe solo se guarda el porcentaje. Hasta 1 MB por pedido: para informes más grandes, el resumen o el porcentaje.
+2. Un artefacto de GitHub Actions cuyo nombre contenga `coverage`, `lcov`, `jacoco` o `cobertura`.
+3. Un informe dentro del repo, con el nombre que las herramientas escriben (`lcov.info`, `coverage.xml`, `cobertura.xml`, `jacoco.xml`, `coverage.out`, `coverage-summary.json`…), el más cercano a la raíz.
+
+Formatos: lcov, Cobertura, JaCoCo, perfil de Go, resumen de Istanbul y JSON `{"line_rate": 0.83}` / `{"coverage": 83}` / `{"lines": {"covered": 830, "total": 1000}}`. Los informes se leen como datos; nunca se ejecuta nada del repo.
+
 ## Depurar el análisis de un repo local
 
 Para ver qué detecta el pipeline en una copia local, sin levantar la API ni la base:
@@ -283,7 +306,7 @@ La imagen arranca con `APP_ENV=production`, y en ese modo la API y el worker **n
 
 - La resolución de llamadas es sintáctica (tree-sitter y heurísticas de nombres); no hay type-checking. Cada arista lleva su `confidence` y su evidencia.
 - SCIP está desactivado: exigiría compilar los repos (ver `docs/DECISIONS.md`).
-- Cobertura solo desde artefactos de Actions (lcov, Cobertura, JaCoCo). Dependencias desactualizadas: «—».
+- Cobertura: informe cargado en la vista de Métricas, artefacto de Actions o informe dentro del repo (ver «Métricas: qué sale de dónde»). Dependencias desactualizadas: «—».
 - DORA necesita Deployments, Releases o workflows de deploy, con al menos 3 muestras en el período. Si no, muestra «sin datos suficientes».
 - El demo no tiene historial git, así que churn, hotspots y bus factor aparecen como «—».
 - Las respuestas de la IA sin citas válidas se marcan como «no verificado».

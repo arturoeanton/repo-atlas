@@ -36,7 +36,7 @@ func Clean(b []byte) []byte {
 // Read returns git stats for the checkout at dir. If dir is not a git repo
 // Available is false and the UI shows "—".
 func Read(ctx context.Context, dir string, now time.Time, maxCommits int) model.GitStats {
-	st := model.GitStats{Churn90: map[string]int{}, Authors90: map[string]int{}}
+	st := model.GitStats{Churn90: map[string]int{}, Authors90: map[string]int{}, Churn30: map[string]int{}, Churn365: map[string]int{}}
 	if !IsRepoRoot(ctx, dir) {
 		return st
 	}
@@ -52,6 +52,7 @@ func Read(ctx context.Context, dir string, now time.Time, maxCommits int) model.
 	out = Clean(out)
 	st.Available = true
 	cutoff := now.AddDate(0, 0, -90)
+	cut30, cut365 := now.AddDate(0, 0, -30), now.AddDate(0, 0, -365)
 	allAuthors := map[string]int{}
 	for _, rec := range strings.Split(string(out), sep) {
 		rec = strings.TrimSpace(rec)
@@ -80,6 +81,14 @@ func Read(ctx context.Context, dir string, now time.Time, maxCommits int) model.
 		st.FirstCommit = c.Date
 		allAuthors[c.Author]++
 		when, err := time.Parse(time.RFC3339, c.Date)
+		if err == nil && when.After(cut365) {
+			for _, f := range c.Files {
+				st.Churn365[f]++
+				if when.After(cut30) {
+					st.Churn30[f]++
+				}
+			}
+		}
 		if err == nil && when.After(cutoff) {
 			st.Authors90[c.Author]++
 			for _, f := range c.Files {

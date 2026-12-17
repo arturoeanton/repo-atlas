@@ -16,6 +16,7 @@ import (
 
 	"github.com/arturoeanton/repo-atlas/internal/analysis/codemetrics"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/config"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/coverage"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/csindex"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/datamodel"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/deploy"
@@ -307,7 +308,13 @@ func Finish(ctx context.Context, p *partial, protos detect.ProtoIndex, opts Opti
 	guard(&notes, name+": máquinas de estado", func() { r.StateMachines = states.Run(name, r.Facts, p.sources) })
 	p.notes["states"] = append(p.notes["states"], notes...)
 	notes = nil
-	guard(&notes, name+": métricas", func() { r.Code = codemetrics.Compute(r.Files, r.Facts, p.sources) })
+	guard(&notes, name+": métricas", func() {
+		r.Code = codemetrics.Compute(r.Files, r.Facts, p.sources)
+		// A coverage report the repo carries: read as data, no token needed.
+		if v, at := coverage.Find(p.dir); v != nil {
+			r.Code.Coverage, r.Code.CoverageSource = v, model.CoverageFromRepo+" · "+at
+		}
+	})
 	r.Git = gitlog.Read(ctx, p.dir, opts.Now, opts.MaxCommits)
 	if sha := gitlog.HeadSHA(ctx, p.dir); sha != "" {
 		r.CommitSHA = sha
