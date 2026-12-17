@@ -23,9 +23,10 @@ export function AISettingsProvider({ children }: { children: ReactNode }) {
 
 export const useOpenAISettings = () => useContext(Ctx)
 
-/** Order of the picker: subscriptions first, then local, then API keys. */
-const PICK: AIProviderName[] = ['codex', 'agy', 'ollama', 'lmstudio', 'anthropic']
+/** Order of the picker: the organization's own provider, subscriptions, then local, then API keys. */
+const PICK: AIProviderName[] = ['openai', 'codex', 'agy', 'ollama', 'lmstudio', 'anthropic']
 const META: Record<AIProviderName, { title: string; desc: string }> = {
+  openai: { title: 'IA de tu organización', desc: 'Un servicio propio compatible con la API de OpenAI' },
   codex: { title: 'ChatGPT', desc: 'Tu suscripción de ChatGPT, vía Codex CLI' },
   agy: { title: 'Antigravity', desc: 'Tu cuenta de Google (Gemini)' },
   ollama: { title: 'Ollama', desc: 'Ollama Cloud o un servidor propio' },
@@ -41,9 +42,9 @@ const isCloud = (u: string, hasKey: boolean) => (u === '' ? hasKey : u.replace(/
 
 const sameSettings = (a: AISettings, b: AISettings) => JSON.stringify(a) === JSON.stringify(b)
 
-type KeyName = 'anthropic' | 'ollama'
+type KeyName = 'anthropic' | 'ollama' | 'openai'
 interface KeyDraft { value: string; clear: boolean }
-const NO_KEYS: Record<KeyName, KeyDraft> = { anthropic: { value: '', clear: false }, ollama: { value: '', clear: false } }
+const NO_KEYS: Record<KeyName, KeyDraft> = { anthropic: { value: '', clear: false }, ollama: { value: '', clear: false }, openai: { value: '', clear: false } }
 
 function AISettingsModal({ onClose }: { onClose: () => void }) {
   const q = useAISettings()
@@ -68,6 +69,7 @@ function AISettingsModal({ onClose }: { onClose: () => void }) {
     settings: draft,
     anthropic_key: keys.anthropic.value.trim() || undefined, clear_anthropic_key: keys.anthropic.clear || undefined,
     ollama_key: keys.ollama.value.trim() || undefined, clear_ollama_key: keys.ollama.clear || undefined,
+    openai_key: keys.openai.value.trim() || undefined, clear_openai_key: keys.openai.clear || undefined,
   }
   const keysDirty = Object.values(keys).some((k) => k.value.trim() !== '' || k.clear)
   const dirty = !!(data && draft) && (!sameSettings(draft, data.settings) || keysDirty)
@@ -193,7 +195,8 @@ function ProviderFields({ name, draft, data, wire, set, ro, keys, setKey, pristi
   const keyReady = (k: KeyName, info: AIKeyInfo) => !keys[k].clear && (info.set || keys[k].value.trim().length >= 20)
   const cloud = isCloud(draft.ollama_url, (data.ollama_key.set && !keys.ollama.clear) || keys.ollama.value.trim() !== '')
   const ready = name === 'anthropic' ? keyReady('anthropic', data.anthropic_key)
-    : name === 'ollama' && cloud ? keyReady('ollama', data.ollama_key) : true
+    : name === 'ollama' && cloud ? keyReady('ollama', data.ollama_key)
+    : name === 'openai' ? /^https?:\/\/\S+$/.test(draft.openai_url ?? '') : true
 
   return (
     <div className="ais-fields">
@@ -263,6 +266,23 @@ function ProviderFields({ name, draft, data, wire, set, ro, keys, setKey, pristi
         </>
       )}
 
+      {name === 'openai' && (
+        <>
+          <p className="ais-note muted ais-wide">
+            El servicio de IA que tu organización pone a disposición —su propia pasarela o cualquier servidor que hable la API de chat de OpenAI—.
+            Las preguntas y los fragmentos citados van solo a esa dirección.
+          </p>
+          <div className="ais-field">
+            <label className="ais-label" htmlFor="ais-openai-url">Dirección base</label>
+            <input id="ais-openai-url" type="url" value={draft.openai_url ?? ''} placeholder="https://ia.tu-organizacion.com/v1" disabled={ro} spellCheck={false}
+              aria-describedby="ais-openai-url-help" onChange={(e) => set({ openai_url: e.target.value.trim() })} />
+            <span className="ais-help" id="ais-openai-url-help">La misma que usarías como <code>base_url</code> en un SDK de OpenAI (suele terminar en <code>/v1</code>).</span>
+          </div>
+          <KeyField id="ais-openai-key" info={data.openai_key} draft={keys.openai} ro={ro} placeholder="Clave o token del servicio (si lo pide)" onChange={(v) => setKey('openai', v)} />
+          <TypedModelField provider="openai" value={draft.openai_model ?? ''} onChange={(v) => set({ openai_model: v })} wire={wire} ro={ro} ready={ready} />
+        </>
+      )}
+
       {name === 'lmstudio' && (
         <>
           <label className="ais-field">
@@ -322,6 +342,40 @@ function TestRow({ name, wire, disabled }: { name: AIProviderName; wire: AIDraft
           : <span className="ais-err">{test.stage === 'ping' ? 'Disponible, pero no respondió: ' : ''}{test.error}</span>)}
         {!test && !testing && <span className="muted">Una consulta mínima real, sin guardar.</span>}
       </span>
+    </div>
+  )
+}
+
+/**
+ * Model of a server that may not publish its list: the name is typed, with the
+ * server's models as suggestions when it has them.
+ */
+function TypedModelField({ provider, value, onChange, wire, ro, ready }: {
+  provider: AIProviderName; value: string; onChange: (v: string) => void; wire: AIDraft; ro: boolean; ready: boolean
+}) {
+  const [models, setModels] = useState<AIModel[]>([])
+  const [note, setNote] = useState('')
+  const wireRef = useRef(wire)
+  wireRef.current = wire
+  const load = useCallback(async () => {
+    setNote('Buscando modelos…')
+    try {
+      const r = await listAIModels(provider, wireRef.current)
+      setModels(r.models ?? [])
+      setNote(r.error ? r.error : r.models?.length ? `${r.models.length} ${r.models.length === 1 ? 'modelo sugerido' : 'modelos sugeridos'}` : 'El servicio no publica su lista: escribe el nombre del modelo.')
+    } catch (e) { setModels([]); setNote(errorMessage(e)) }
+  }, [provider])
+  const id = `ais-model-${provider}`
+  return (
+    <div className="ais-field">
+      <label className="ais-label" htmlFor={id}>Modelo</label>
+      <div className="ais-row">
+        <input id={id} type="text" list={`${id}-list`} value={value} disabled={ro} spellCheck={false} autoComplete="off" placeholder="Nombre del modelo"
+          aria-describedby={`${id}-help`} onChange={(e) => onChange(e.target.value.trim())} />
+        <datalist id={`${id}-list`}>{models.map((m) => <option key={m.id} value={m.id} />)}</datalist>
+        {!ro && <button type="button" className="icon-btn" aria-label="Buscar los modelos del servicio" title="Buscar los modelos del servicio" onClick={() => void load()} disabled={!ready}><Icon name="refresh" /></button>}
+      </div>
+      <span className="ais-help" id={`${id}-help`}>{note || 'Como lo nombra el servicio. El botón busca los que publica.'}</span>
     </div>
   )
 }

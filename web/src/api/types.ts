@@ -318,13 +318,14 @@ export interface PeopleFileContext {
   line?: number; blamed?: boolean; pre_window?: boolean; commit?: PeopleCommit & { person?: PersonLite }
 }
 
-export type AIProviderName = 'agy' | 'lmstudio' | 'ollama' | 'codex' | 'anthropic'
+export type AIProviderName = 'openai' | 'agy' | 'lmstudio' | 'ollama' | 'codex' | 'anthropic'
 export interface AISettings {
   order: AIProviderName[]
   agy_model: string; agy_effort: string; agy_timeout_sec: number
   lmstudio_url: string; lmstudio_model: string
   anthropic_model: string
   ollama_url: string; ollama_model: string
+  openai_url: string; openai_model: string
   codex_model: string
 }
 export interface AISettingsResponse {
@@ -334,13 +335,14 @@ export interface AISettingsResponse {
   settings: AISettings
   anthropic_key: AIKeyInfo
   ollama_key: AIKeyInfo
+  openai_key: AIKeyInfo
   agy_bridge: boolean
   providers: AIProviderName[]
   efforts: string[]
   status: AIStatus
 }
 export interface AIKeyInfo { set: boolean; source?: 'ui' | 'env' }
-export interface AIDraft { settings: AISettings; anthropic_key?: string; clear_anthropic_key?: boolean; ollama_key?: string; clear_ollama_key?: boolean }
+export interface AIDraft { settings: AISettings; anthropic_key?: string; clear_anthropic_key?: boolean; ollama_key?: string; clear_ollama_key?: boolean; openai_key?: string; clear_openai_key?: boolean }
 export interface AIModel { id: string; label?: string; loaded?: boolean }
 export interface AITestResult { ok: boolean; provider: string; model?: string; latency_ms?: number; stage?: 'check' | 'ping'; error?: string }
 

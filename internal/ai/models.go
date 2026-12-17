@@ -95,6 +95,16 @@ func (l *LMStudio) Models(ctx context.Context) ([]ModelInfo, error) {
 		}
 		return l.ollamaModels(ctx)
 	}
+	if l.kind == "openai" {
+		if l.url == "" {
+			return nil, errors.New("falta la URL del proveedor compatible con OpenAI")
+		}
+		ms, err := l.ollamaModels(ctx)
+		if err != nil && l.model != "" && !strings.Contains(err.Error(), "rechazó la clave") {
+			return []ModelInfo{{ID: l.model}}, nil // no /models on the server: the configured one
+		}
+		return ms, err
+	}
 	var native struct {
 		Data []struct {
 			ID    string `json:"id"`
@@ -115,7 +125,7 @@ func (l *LMStudio) Models(ctx context.Context) ([]ModelInfo, error) {
 				ID string `json:"id"`
 			} `json:"data"`
 		}
-		if err := l.get(ctx, "/v1/models", &oai); err != nil {
+		if err := l.get(ctx, l.v1+"/models", &oai); err != nil {
 			return nil, fmt.Errorf("LM Studio no responde en %s", l.url)
 		}
 		for _, m := range oai.Data {

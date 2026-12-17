@@ -19,9 +19,10 @@ import (
 // Cloud at https://ollama.com with an API key). It uses native tool calling
 // and falls back to the JSON protocol when the model ignores tools.
 type LMStudio struct {
-	kind       string // lmstudio | ollama
+	kind       string // lmstudio | ollama | openai
 	url, model string
-	key        string // Bearer token (Ollama Cloud); never logged
+	v1         string // prefix of the OpenAI routes under url: "/v1", or "" when url already is the OpenAI base
+	key        string // Bearer token (Ollama Cloud, the organization's provider); never logged
 	http       *http.Client
 	mu         sync.Mutex
 	resolved   string
@@ -34,7 +35,7 @@ func NewLMStudio(c Config) *LMStudio {
 	if u == "" {
 		u = "http://localhost:1234"
 	}
-	return &LMStudio{kind: "lmstudio", url: strings.TrimRight(u, "/"), model: c.LMStudioModel, http: &http.Client{Timeout: 5 * time.Minute}}
+	return &LMStudio{kind: "lmstudio", url: strings.TrimRight(u, "/"), v1: "/v1", model: c.LMStudioModel, http: &http.Client{Timeout: 5 * time.Minute}}
 }
 
 // OllamaCloudURL is Ollama's hosted API.
@@ -50,7 +51,24 @@ func NewOllama(c Config) *LMStudio {
 			u = OllamaCloudURL
 		}
 	}
-	return &LMStudio{kind: "ollama", url: strings.TrimRight(u, "/"), model: c.OllamaModel, key: c.OllamaKey, http: &http.Client{Timeout: 5 * time.Minute}}
+	return &LMStudio{kind: "ollama", url: strings.TrimRight(u, "/"), v1: "/v1", model: c.OllamaModel, key: c.OllamaKey, http: &http.Client{Timeout: 5 * time.Minute}}
+}
+
+// OpenAILabel names the generic provider in messages.
+const OpenAILabel = "el proveedor compatible con OpenAI"
+
+// NewOpenAI configures a generic OpenAI-compatible provider: the AI
+// service an organization runs for itself (a gateway in front of its
+// models), or any server that speaks the OpenAI chat API. The URL is the
+// base the OpenAI SDKs take («https://ia.example.com/v1»): the routes
+// /chat/completions and /models hang from it. A bare host gets /v1.
+func NewOpenAI(c Config) *LMStudio {
+	u := strings.TrimRight(strings.TrimSpace(c.OpenAIURL), "/")
+	v1 := ""
+	if i := strings.Index(u, "://"); i >= 0 && !strings.Contains(u[i+3:], "/") {
+		v1 = "/v1" // https://ia.example.com
+	}
+	return &LMStudio{kind: "openai", url: u, v1: v1, model: c.OpenAIModel, key: c.OpenAIKey, http: &http.Client{Timeout: 5 * time.Minute}}
 }
 
 // IsOllamaCloud tells whether a base URL is Ollama's hosted API.
@@ -59,6 +77,9 @@ func IsOllamaCloud(u string) bool {
 }
 
 func (l *LMStudio) label() string {
+	if l.kind == "openai" {
+		return OpenAILabel
+	}
 	if l.kind == "ollama" {
 		if IsOllamaCloud(l.url) {
 			return "Ollama Cloud"
@@ -90,11 +111,20 @@ func (l *LMStudio) Check(ctx context.Context) error {
 	l.resolved = m
 	fresh := time.Now().Before(l.keyOK)
 	l.mu.Unlock()
-	if l.kind != "ollama" || !IsOllamaCloud(l.url) || fresh {
+	// A hosted service is proven by an answer, not by its model list
+	// (public on Ollama Cloud, often absent on a company gateway).
+	if l.kind == "lmstudio" || l.kind == "ollama" && !IsOllamaCloud(l.url) || fresh {
 		return nil
 	}
 	if _, err := l.complete(ctx, map[string]any{"messages": []oaiMsg{{Role: "user", Content: "OK"}}, "max_tokens": 1}); err != nil {
-		return err
+		// Some servers reject «max_tokens» (newer models take
+		// max_completion_tokens): the question is whether it answers.
+		if l.kind != "openai" || !strings.Contains(err.Error(), "HTTP 400") {
+			return err
+		}
+		if _, err := l.complete(ctx, map[string]any{"messages": []oaiMsg{{Role: "user", Content: "OK"}}}); err != nil {
+			return err
+		}
 	}
 	l.mu.Lock()
 	l.keyOK = time.Now().Add(10 * time.Minute)
@@ -105,6 +135,9 @@ func (l *LMStudio) Check(ctx context.Context) error {
 func (l *LMStudio) pickModel(ctx context.Context) (string, error) {
 	if l.kind == "ollama" {
 		return l.pickOllama(ctx)
+	}
+	if l.kind == "openai" {
+		return l.pickOpenAI(ctx)
 	}
 	// LM Studio's native API tells which models are loaded.
 	var native struct {
@@ -144,7 +177,7 @@ func (l *LMStudio) pickModel(ctx context.Context) (string, error) {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	if err := l.get(ctx, "/v1/models", &oai); err != nil {
+	if err := l.get(ctx, l.v1+"/models", &oai); err != nil {
 		return "", fmt.Errorf("LM Studio no responde en %s", l.url)
 	}
 	for _, m := range oai.Data {
@@ -155,6 +188,34 @@ func (l *LMStudio) pickModel(ctx context.Context) (string, error) {
 		}
 	}
 	return "", errors.New("LM Studio no tiene un modelo de chat disponible")
+}
+
+// pickOpenAI: the configured model, checked against the server's list when
+// it has one (many gateways do not publish /models: the configured model
+// is then taken as it is, and the first request proves it).
+func (l *LMStudio) pickOpenAI(ctx context.Context) (string, error) {
+	if l.url == "" {
+		return "", errors.New("falta la URL del proveedor compatible con OpenAI" + " (Configuración de IA u OPENAI_BASE_URL)")
+	}
+	ms, err := l.ollamaModels(ctx)
+	if err != nil {
+		if l.model != "" && !strings.Contains(err.Error(), "rechazó la clave") {
+			return l.model, nil
+		}
+		if l.model == "" && !strings.Contains(err.Error(), "rechazó la clave") {
+			return "", fmt.Errorf("%s no publica su lista de modelos: indica el modelo (Configuración de IA u OPENAI_MODEL)", l.label())
+		}
+		return "", err
+	}
+	for _, m := range ms {
+		if l.model == "" || m.ID == l.model {
+			return m.ID, nil
+		}
+	}
+	if l.model != "" {
+		return "", fmt.Errorf("%s no tiene el modelo %s", l.label(), l.model)
+	}
+	return "", fmt.Errorf("%s no tiene modelos", l.label())
 }
 
 // pickOllama: OLLAMA_MODEL when the server has it, else the first model.
@@ -186,7 +247,7 @@ func (l *LMStudio) ollamaModels(ctx context.Context) ([]ModelInfo, error) {
 		} `json:"data"`
 	}
 	var out []ModelInfo
-	err := l.get(ctx, "/v1/models", &oai)
+	err := l.get(ctx, l.v1+"/models", &oai)
 	if err == nil {
 		for _, m := range oai.Data {
 			if m.ID != "" && !strings.Contains(m.ID, "embed") {
@@ -197,6 +258,9 @@ func (l *LMStudio) ollamaModels(ctx context.Context) ([]ModelInfo, error) {
 	}
 	if errors.Is(err, errUnauthorized) {
 		return nil, fmt.Errorf("%s rechazó la clave", l.label())
+	}
+	if l.kind == "openai" {
+		return nil, fmt.Errorf("%s no responde en %s", l.label(), l.url)
 	}
 	var tags struct {
 		Models []struct {
@@ -274,7 +338,7 @@ func (l *LMStudio) complete(ctx context.Context, body map[string]any) (oaiMsg, e
 	}
 	body["model"] = l.Model()
 	b, _ := json.Marshal(body)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, l.url+"/v1/chat/completions", bytes.NewReader(b))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, l.url+l.v1+"/chat/completions", bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	l.auth(req)
 	resp, err := l.http.Do(req)

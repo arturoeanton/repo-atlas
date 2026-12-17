@@ -11,7 +11,9 @@ import (
 )
 
 // ProviderNames are the providers RepoAtlas knows, in the default priority.
-var ProviderNames = []string{"agy", "lmstudio", "ollama", "codex", "anthropic"}
+// The organization's own provider (OpenAI-compatible) goes first: when it
+// is configured it is the one to use; when it is not, it is skipped.
+var ProviderNames = []string{"openai", "agy", "lmstudio", "ollama", "codex", "anthropic"}
 
 // AgyEfforts are the reasoning levels agy accepts.
 var AgyEfforts = []string{"low", "medium", "high"}
@@ -33,6 +35,8 @@ type Settings struct {
 	AnthropicModel string   `json:"anthropic_model"`
 	OllamaURL      string   `json:"ollama_url"`
 	OllamaModel    string   `json:"ollama_model"`
+	OpenAIURL      string   `json:"openai_url"`
+	OpenAIModel    string   `json:"openai_model"`
 	CodexModel     string   `json:"codex_model"`
 }
 
@@ -41,6 +45,7 @@ type Settings struct {
 type Keys struct {
 	Anthropic string
 	Ollama    string
+	OpenAI    string
 }
 
 // modelName is a model id as the providers print them ("gemini-4-neon-high",
@@ -60,7 +65,7 @@ func (s Settings) Validate() error {
 		}
 		seen[p] = true
 	}
-	for _, m := range [][2]string{{"agy", s.AgyModel}, {"LM Studio", s.LMStudioModel}, {"Anthropic", s.AnthropicModel}, {"Ollama", s.OllamaModel}, {"ChatGPT", s.CodexModel}} {
+	for _, m := range [][2]string{{"agy", s.AgyModel}, {"LM Studio", s.LMStudioModel}, {"Anthropic", s.AnthropicModel}, {"Ollama", s.OllamaModel}, {"ChatGPT", s.CodexModel}, {"el proveedor compatible con OpenAI", s.OpenAIModel}} {
 		if m[1] != "" && !modelName.MatchString(m[1]) {
 			return fmt.Errorf("nombre de modelo inválido para %s", m[0])
 		}
@@ -79,6 +84,11 @@ func (s Settings) Validate() error {
 	if s.OllamaURL != "" {
 		if err := checkServerURL(s.OllamaURL); err != nil {
 			return fmt.Errorf("URL de Ollama: %w", err)
+		}
+	}
+	if s.OpenAIURL != "" {
+		if err := checkServerURL(s.OpenAIURL); err != nil {
+			return fmt.Errorf("URL del proveedor compatible con OpenAI: %w", err)
 		}
 	}
 	return nil
@@ -108,11 +118,16 @@ func checkServerURL(raw string) error {
 func SettingsFrom(c Config) Settings {
 	s := Settings{AgyModel: c.AgyModel, AgyEffort: c.AgyEffort, AgyTimeoutSec: int(c.AgyTimeout / time.Second),
 		LMStudioURL: c.LMStudioURL, LMStudioModel: c.LMStudioModel, AnthropicModel: c.AnthropicModel,
-		OllamaURL: c.OllamaURL, OllamaModel: c.OllamaModel, CodexModel: c.CodexModel, Order: []string{}}
+		OllamaURL: c.OllamaURL, OllamaModel: c.OllamaModel, CodexModel: c.CodexModel,
+		OpenAIURL: c.OpenAIURL, OpenAIModel: c.OpenAIModel, Order: []string{}}
 	switch c.Provider {
 	case "none":
 	case "", "auto":
-		s.Order = append(s.Order, ProviderNames...)
+		for _, n := range ProviderNames {
+			if n != "openai" || c.OpenAIURL != "" { // the organization's provider counts once it has an address
+				s.Order = append(s.Order, n)
+			}
+		}
 	default:
 		s.Order = append(s.Order, c.Provider)
 	}
@@ -149,6 +164,13 @@ func (s Settings) Apply(base Config, keys Keys) Config {
 	if keys.Ollama != "" {
 		c.OllamaKey = keys.Ollama
 	}
+	if s.OpenAIURL != "" {
+		c.OpenAIURL = s.OpenAIURL
+	}
+	c.OpenAIModel = s.OpenAIModel
+	if keys.OpenAI != "" {
+		c.OpenAIKey = keys.OpenAI
+	}
 	return c
 }
 
@@ -162,6 +184,8 @@ func ProviderFor(name string, c Config) (Provider, error) {
 		return NewLMStudio(c), nil
 	case "ollama":
 		return NewOllama(c), nil
+	case "openai":
+		return NewOpenAI(c), nil
 	case "codex":
 		return NewCodex(c), nil
 	case "anthropic":

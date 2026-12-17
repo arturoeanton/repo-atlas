@@ -14,7 +14,7 @@ func TestSettingsValidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	bad := map[string]Settings{
-		"proveedor desconocido": {Order: []string{"openai"}},
+		"proveedor desconocido": {Order: []string{"copilot"}},
 		"repetido":              {Order: []string{"agy", "agy"}},
 		"modelo como flag":      {AgyModel: "--dangerously-skip-permissions"},
 		"modelo con espacios":   {LMStudioModel: "a b"},
