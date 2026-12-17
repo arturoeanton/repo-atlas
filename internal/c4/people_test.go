@@ -133,3 +133,15 @@ func TestApplyEdits(t *testing.T) {
 		t.Errorf("Structurizr without the edits")
 	}
 }
+
+// The subtitle of a box does not repeat what it already says.
+func TestSubtitleWithoutRepeats(t *testing.T) {
+	v := View{Elements: []Element{
+		{ID: "c:web", Kind: Container, Name: "web", Tech: "TypeScript, React", Desc: "TypeScript"},
+		{ID: "c:api", Kind: Container, Name: "api", Tech: "Go 1.23, chi · Go", Desc: "6 rutas"},
+	}}
+	g := v.Graph()
+	if got := g.Nodes[0].Subtitle + "|" + g.Nodes[1].Subtitle; got != "TypeScript, React|Go 1.23, chi · 6 rutas" {
+		t.Errorf("subtitles: %s", got)
+	}
+}
