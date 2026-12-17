@@ -81,7 +81,7 @@ export function NodeInspector({ node, slug, ws, flows, clients = [], repos = [] 
         </>}
         {clients.length > 0 && <>
           <div className="gv-sep" />
-          <ClientLinks slug={slug} clients={clients} repos={repos} canEdit={!!ws.can_edit} />
+          <ClientLinks slug={slug} clients={clients} repos={repos} canEdit={!!ws.can_edit} flows={flows} />
         </>}
         <div className="gv-sep" />
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

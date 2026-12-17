@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { GraphNode, TopologyClient } from '../../api/types'
+import type { FlowSummary, GraphNode, TopologyClient } from '../../api/types'
 import { ClientLinks } from './ClientLinks'
 
 const node = (repo: string): GraphNode => ({ id: `repo:${repo}`, kind: 'repo', label: repo, repo, subtitle: '', inputs: [], outputs: [], evidence: [], findings: [] })
@@ -25,7 +25,7 @@ describe('ClientLinks', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled())
     const [url, init] = fetchMock.mock.calls[0]!
     expect(url).toBe('/api/workspaces/w/links')
-    expect(JSON.parse(String((init as RequestInit).body))).toEqual({ from: 'catalog', client: 'IRepositoryClient', to: 'DataGateway' })
+    expect(JSON.parse(String((init as RequestInit).body))).toEqual({ from: 'catalog', client: 'IRepositoryClient', to: 'DataGateway', entry: '' })
   })
 
   it('does not offer to confirm to someone who cannot edit', () => {
@@ -39,5 +39,27 @@ describe('ClientLinks', () => {
     expect(screen.getByText('DataGateway')).toBeTruthy()
     expect(screen.getByText(/declarado por ana/)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Quitar' })).toBeTruthy()
+  })
+
+  const flow = (repo: string, trigger: string): FlowSummary => ({ id: repo + trigger, name: trigger, detected_name: trigger, ai_named: false, trigger, kind: 'http', repos: [repo], steps: 1, critical: false, confidence: 'alta', repo })
+
+  it('lets the owner say which endpoint of the target receives the calls', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"ok":true}', { status: 200 }))
+    wrap(<ClientLinks slug="w" clients={[{ ...client, suggest: undefined, target: 'DataGateway', target_by: 'código' }]} repos={[node('DataGateway')]} canEdit
+      flows={[flow('DataGateway', 'POST /data/{name}'), flow('DataGateway', 'GET /health'), flow('catalog', 'GET /products')]} />)
+    expect(screen.getByText(/la secuencia sigue dentro de ese servicio/)).toBeTruthy()
+    const select = screen.getByRole('combobox') as HTMLSelectElement
+    expect([...select.options].map((o) => o.value)).toEqual(['', 'GET /health', 'POST /data/{name}'])
+    fireEvent.change(select, { target: { value: 'POST /data/{name}' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+    expect(JSON.parse(String((fetchMock.mock.calls[0]![1] as RequestInit).body))).toEqual({ from: 'catalog', client: 'IRepositoryClient', to: 'DataGateway', entry: 'POST /data/{name}' })
+  })
+
+  it('shows the declared endpoint, and the one learned from another repo', () => {
+    wrap(<ClientLinks slug="w" clients={[{ ...client, suggest: undefined, target: 'DataGateway', target_by: 'código', target_entry: 'POST /data/{name}', learned_from: 'billing' }]} repos={[node('DataGateway')]} canEdit />)
+    expect(screen.getByText('POST /data/{name}')).toBeTruthy()
+    expect(screen.getByText(/aprendido de billing/)).toBeTruthy()
+    expect(screen.queryByRole('combobox')).toBeNull()
   })
 })

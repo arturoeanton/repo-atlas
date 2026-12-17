@@ -72,8 +72,11 @@ public class ProductService
 	f := flow("datagateway")
 	// Service by service: the flow crosses repos.
 	got := strings.Join(steps(f), "\n")
-	if n := strings.Count(got, `call repo:catalog -> repo:datagateway "IRepositoryClient.QueryAsync()"`); n != 1 {
+	if n := strings.Count(got, `call repo:catalog -> repo:datagateway "IRepositoryClient.QueryAsync() · products"`); n != 1 {
 		t.Errorf("the call to the gateway is drawn %d times, want once:\n%s", n, got)
+	}
+	if !strings.HasPrefix(got, `call actor:client -> repo:catalog "GET /products/{id}"`) {
+		t.Errorf("a flow that crosses repos does not start at its client:\n%s", got)
 	}
 	if !strings.Contains(got, `return repo:datagateway -> repo:catalog "respuesta"`) {
 		t.Errorf("no answer from the gateway:\n%s", got)
@@ -92,7 +95,7 @@ public class ProductService
 	want := []string{
 		`1 call actor:client# -> cmp:catalog:ProductsController#Get "GET /products/{id}"`,
 		`2 call cmp:catalog:ProductsController#Get -> cmp:catalog:ProductService#Find "ProductService.Find()"`,
-		`3 call cmp:catalog:ProductService#Find -> repo:datagateway# "IRepositoryClient.QueryAsync()"`,
+		`3 call cmp:catalog:ProductService#Find -> repo:datagateway# "IRepositoryClient.QueryAsync() · products"`,
 		`4 return repo:datagateway# -> cmp:catalog:ProductService#Find "respuesta"`,
 	}
 	if strings.Join(detail, "\n") != strings.Join(want, "\n") {
@@ -167,5 +170,86 @@ func main() {
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("detail:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// When a person says which entry of the target receives the calls of a
+// client, the flow goes on inside that repo, down to its database; the
+// error endings of the first service go back to its own client.
+func TestClientCallEntersTheDeclaredEntry(t *testing.T) {
+	catalog, src := repoOf(t, "catalog", map[string]string{
+		"Api/ProductsController.cs": `using Microsoft.AspNetCore.Mvc;
+using Acme.Contracts.Transport;
+
+[ApiController]
+[Route("products")]
+public class ProductsController : ControllerBase
+{
+    private readonly IRepositoryClient _repo;
+    public ProductsController(IRepositoryClient repo) { _repo = repo; }
+
+    [HttpGet("{id}")]
+    public async Task<IActionResult> Get(string id)
+    {
+        if (id == "") return BadRequest();
+        var query = Queries.Build("catalog", "get_product", id);
+        return Ok(await _repo.QueryAsync(query));
+    }
+}
+`,
+	})
+	gateway, gsrc := repoOf(t, "datagateway", map[string]string{
+		"main.go": `package main
+
+import (
+	"database/sql"
+	"net/http"
+)
+
+var db *sql.DB
+
+func runQuery(w http.ResponseWriter, r *http.Request) {
+	db.Query("SELECT id, name FROM products WHERE id = $1", r.PathValue("id"))
+}
+
+func main() {
+	http.HandleFunc("POST /data/{name}", runQuery)
+	http.ListenAndServe(":8080", nil)
+}
+`,
+	})
+	for _, c := range catalog.Facts.Calls {
+		if c.Name == "QueryAsync" {
+			catalog.ClientCalls = append(catalog.ClientCalls, model.ClientCall{Type: "IRepositoryClient", Method: c.Name, FromFunc: c.Func, Evidence: model.Evidence{Repo: "catalog", Path: c.Path, Line: c.Line}})
+		}
+	}
+	if len(catalog.ClientCalls) != 1 {
+		t.Fatalf("calls through the client: %d, want 1", len(catalog.ClientCalls))
+	}
+	sources := map[string]map[string][]byte{"catalog": src, "datagateway": gsrc}
+	flow := func(entry string) string {
+		catalog.Clients = []model.ExternalClient{{Type: "IRepositoryClient", Methods: []string{"QueryAsync"}, Calls: 1, Target: "datagateway", TargetBy: "ana", TargetEntry: entry,
+			Evidence: []model.Evidence{catalog.ClientCalls[0].Evidence}}}
+		repos := []model.RepoResult{catalog, gateway}
+		return strings.Join(steps(flowFor(t, BuildWithSources(repos, graph.Build(repos), sources), "GET /products/{id}")), "\n")
+	}
+	got := flow("POST /data/{name}")
+	for _, want := range []string{
+		`call actor:client -> repo:catalog "GET /products/{id}"`,
+		`call repo:catalog -> repo:datagateway "IRepositoryClient.QueryAsync() · catalog / get_product"`,
+		`call repo:datagateway -> infra:postgres`,
+		`return repo:datagateway -> repo:catalog "respuesta"`,
+		`error repo:catalog -> actor:client "400 Bad Request`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s in:\n%s", want, got)
+		}
+	}
+	// Without the entry, or with one the repo does not have, it stops at
+	// the service.
+	for _, entry := range []string{"", "POST /nothing"} {
+		if got := flow(entry); strings.Contains(got, "repo:datagateway -> infra:") || !strings.Contains(got, `call repo:catalog -> repo:datagateway`) {
+			t.Errorf("entry %q:\n%s", entry, got)
+		}
 	}
 }

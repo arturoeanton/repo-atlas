@@ -105,6 +105,15 @@ export function WorkspaceLayout({ title, subtitle, exportView, agent, heading, c
         </div>
         {reErr && <div className="error-box" role="alert">{reErr}</div>}
         <AnalysisProgress analysis={info?.analysis} />
+        {info?.stale && !running && (
+          <div className="ra-banner" role="status">
+            <span className="ra-banner-icon" aria-hidden="true">!</span>
+            <div style={{ minWidth: 0 }}>
+              <b>Este análisis es anterior a la versión actual del analizador. </b>
+              Las secuencias y conexiones pueden verse incompletas: pulsa «Reanalizar» para rehacerlo con lo que el analizador detecta hoy.
+            </div>
+          </div>
+        )}
         {info && <PartialBanner info={info} />}
         {ws.isPending && <Loading label="Cargando el workspace…" />}
         {notFound && (

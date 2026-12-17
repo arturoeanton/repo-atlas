@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { errorMessage, setClientLink } from '../../api/client'
-import type { GraphNode, TopologyClient } from '../../api/types'
+import type { FlowSummary, GraphNode, TopologyClient } from '../../api/types'
+import { ClientEntry } from './ClientEntry'
 import { EvidenceList } from '../../components/graph/parts'
 
 /**
@@ -9,17 +10,17 @@ import { EvidenceList } from '../../components/graph/parts'
  * but not where they go. The owner declares the target (or confirms the one
  * the configuration suggests); the edge then shows as «declarada».
  */
-export function ClientLinks({ slug, clients, repos, canEdit }: { slug: string; clients: TopologyClient[]; repos: GraphNode[]; canEdit: boolean }) {
+export function ClientLinks({ slug, clients, repos, canEdit, flows }: { slug: string; clients: TopologyClient[]; repos: GraphNode[]; canEdit: boolean; flows?: FlowSummary[] }) {
   if (!clients.length) return null
   return (
     <div className="gv-wide" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <p className="gv-eyebrow">Clientes de paquetes ({clients.length})</p>
-      {clients.map((c) => <ClientCard key={c.type} slug={slug} c={c} repos={repos.filter((r) => r.repo && r.repo !== c.repo)} canEdit={canEdit} />)}
+      {clients.map((c) => <ClientCard key={c.type} slug={slug} c={c} repos={repos.filter((r) => r.repo && r.repo !== c.repo)} canEdit={canEdit} flows={flows} />)}
     </div>
   )
 }
 
-function ClientCard({ slug, c, repos, canEdit }: { slug: string; c: TopologyClient; repos: GraphNode[]; canEdit: boolean }) {
+function ClientCard({ slug, c, repos, canEdit, flows }: { slug: string; c: TopologyClient; repos: GraphNode[]; canEdit: boolean; flows?: FlowSummary[] }) {
   const qc = useQueryClient()
   const [picking, setPicking] = useState(false)
   const [choice, setChoice] = useState(c.target ?? c.suggest?.repo ?? '')
@@ -28,7 +29,8 @@ function ClientCard({ slug, c, repos, canEdit }: { slug: string; c: TopologyClie
   const save = async (to: string) => {
     setBusy(true); setErr('')
     try {
-      await setClientLink(slug, c.repo, c.type, to)
+      // The entry a person named belongs to the service it was named for.
+      await setClientLink(slug, c.repo, c.type, to, to === c.target ? c.target_entry ?? '' : '')
       setPicking(false)
       await qc.invalidateQueries({ queryKey: ['ws', slug] })
     } catch (e) {
@@ -84,6 +86,7 @@ function ClientCard({ slug, c, repos, canEdit }: { slug: string; c: TopologyClie
           {picking && <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setPicking(false)}>Cancelar</button>}
         </div>
       ) : <span className="muted" style={{ fontSize: 13 }}>Sin destino declarado.</span>}
+      {c.target && !picking && <ClientEntry slug={slug} c={c} flows={flows} canEdit={canEdit} />}
       {err && <span role="alert" className="gv-client-err">{err}</span>}
       <EvidenceList items={c.evidence.slice(0, 3)} />
     </div>

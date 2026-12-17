@@ -43,8 +43,9 @@ import (
 
 // Version identifies the analyzer's rules. Bump it whenever detection changes
 // what a repo yields: AI answers cached for the same commits are keyed by it,
-// so they don't describe a previous (worse) analysis.
-const Version = "2026.12.16-18"
+// so they don't describe a previous (worse) analysis. A stored analysis made
+// by another version is shown as such, so its reader knows to run it again.
+const Version = "2026.12.17-1"
 
 // Stage keys, in order, with their Spanish labels for the UI.
 var Stages = []struct{ Key, Label string }{

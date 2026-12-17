@@ -29,6 +29,8 @@ export interface WorkspaceInfo {
   flows?: { id: string; critical: boolean }[]; machines?: { id: string; name: string }[]
   /** partial analysis: stage key -> notes (a detector failed or was cut short) */
   degraded?: Record<string, string[] | null>
+  /** made by an older version of the analyzer: analyze again to see what it learned since */
+  stale?: boolean
 }
 export interface WorkspaceSummary { slug: string; name: string; demo: boolean; repos: number; analysis?: Analysis }
 
@@ -47,6 +49,8 @@ export interface GraphEdge {
 export interface TopologyClient {
   repo: string; type: string; namespace?: string; package?: string; methods: string[]; calls: number; evidence: Evidence[]
   target?: string; target_by?: string
+  /** the entry of the target its calls arrive at («POST /data/{name}»), when a person said it */
+  target_entry?: string
   /** the target was learned from what a person declared for this repo */
   learned_from?: string
   suggest?: { repo: string; key: string; evidence: Evidence }
@@ -70,7 +74,7 @@ export interface URLsAIStatus {
   gaps: number; calls: number; sample?: { repo: string; path: string; line: number; why: string }[]
   ai?: { provider: string; model?: string; generated_at: string; added: number; rejected: number }
 }
-export interface FlowStep { n: number; from: string; to: string; label: string; kind: 'call' | 'return' | 'event' | 'error'; handler?: string; confidence: string; evidence: Evidence; from_fn?: string; to_fn?: string }
+export interface FlowStep { n: number; from: string; to: string; label: string; kind: 'call' | 'return' | 'event' | 'error'; handler?: string; confidence: string; evidence: Evidence; from_fn?: string; to_fn?: string; /** type of the package client the call goes through */ client?: string }
 export interface Flow {
   id: string; name: string; detected_name: string; entry_id: string; kind: string; trigger: string; repos: string[]; infra: string[]
   participants: Participant[]; steps: FlowStep[]; functions: Record<string, string[]>; confidence: string; critical: boolean

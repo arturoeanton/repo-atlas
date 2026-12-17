@@ -84,8 +84,8 @@ export const c4ExportURL = (workspace: string, format: 'structurizr' | 'mermaid'
 export const setC4Edit = (slug: string, e: { kind: 'name' | 'rel'; target: string; to?: string; text?: string; remove?: boolean }) =>
   api<{ ok: boolean }>(`${ws(slug)}/c4/edits`, { method: 'PUT', body: JSON.stringify(e) })
 /** Declares (to) or removes (to = '') where a package client of a repo sends its calls. */
-export const setClientLink = (slug: string, from: string, client: string, to: string) =>
-  api<{ ok: boolean }>(`${ws(slug)}/links`, { method: 'PUT', body: JSON.stringify({ from, client, to }) })
+export const setClientLink = (slug: string, from: string, client: string, to: string, entry = '') =>
+  api<{ ok: boolean }>(`${ws(slug)}/links`, { method: 'PUT', body: JSON.stringify({ from, client, to, entry }) })
 export const useFlows = (slug: string, rid?: number) => useQuery(wsQuery<T.FlowSummary[]>(slug, rid, 'flows'))
 export const useFlow = (slug: string, rid: number | undefined, id: string) => useQuery({ ...wsQuery<T.FlowDetail>(slug, rid, `flows/${encodeURIComponent(id)}`), enabled: rid !== undefined && !!id })
 export const useMachines = (slug: string, rid?: number) => useQuery(wsQuery<T.MachineSummary[]>(slug, rid, 'state-machines'))

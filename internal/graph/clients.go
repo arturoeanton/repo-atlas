@@ -104,7 +104,11 @@ func SuggestTargets(repos []model.RepoResult) {
 		for j := range cs {
 			switch {
 			case cs[j].Target != "" && cs[j].TargetBy != model.TargetByCode:
-				// declared by a person
+				// declared by a person; when the code says the same, the
+				// code is what it is known by (the person added the entry)
+				if len(r.ConfigLinks) == 1 && r.ConfigLinks[0].Repo == cs[j].Target {
+					cs[j].TargetBy = model.TargetByCode
+				}
 			case len(r.ConfigLinks) == 1:
 				cs[j].Target, cs[j].TargetBy, cs[j].Suggest = r.ConfigLinks[0].Repo, model.TargetByCode, nil
 			case sug != nil && !ambiguous && len(r.ConfigLinks) == 0:

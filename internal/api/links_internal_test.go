@@ -128,3 +128,32 @@ func TestLearnedClientLinks(t *testing.T) {
 		t.Fatalf("aprendió un destino que no ve: %+v", c)
 	}
 }
+
+// The entry a person names for a client's calls reaches the view, is
+// learned by the other repos that use the client, and only an entry the
+// target repo has can be declared.
+func TestDeclaredClientEntry(t *testing.T) {
+	all := map[string]bool{"catalog": true, "Org.DataGateway": true, "billing": true}
+	l := clientWorkspace(902)
+	l.Result.Repos[1].Entries = []model.Entry{{ID: "e1", Repo: "Org.DataGateway", Kind: model.EntryHTTP, Method: "POST", Route: "/data/{name}", HandlerFunc: "main.go#run:3"}}
+	l.Result.Repos[2].Clients = []model.ExternalClient{{Type: "IRepositoryClient", Methods: []string{"QueryAsync"}, Calls: 4,
+		Evidence: []model.Evidence{{Repo: "billing", Path: "Services/B.cs", Line: 9}}}}
+	if !hasEntry(l.Result.Repos, "Org.DataGateway", "POST /data/{name}") || hasEntry(l.Result.Repos, "Org.DataGateway", "GET /x") || hasEntry(l.Result.Repos, "billing", "POST /data/{name}") {
+		t.Fatal("hasEntry")
+	}
+	link := store.WorkspaceLink{FromRepo: "catalog", ClientType: "IRepositoryClient", ToRepo: "Org.DataGateway", ToEntry: "POST /data/{name}", By: "ana"}
+	v := restrictLinked(l, all, []store.WorkspaceLink{link})
+	got := map[string]graph.Client{}
+	for _, c := range v.Result.Topology.Clients {
+		got[c.Repo] = c
+	}
+	if c := got["catalog"]; c.Target != "Org.DataGateway" || c.TargetEntry != "POST /data/{name}" || c.LearnedFrom != "" {
+		t.Errorf("catalog: %+v", c)
+	}
+	if c := got["billing"]; c.Target != "Org.DataGateway" || c.TargetEntry != "POST /data/{name}" || c.LearnedFrom != "catalog" {
+		t.Errorf("billing no aprendió la entrada: %+v", c)
+	}
+	if l.Result.Repos[0].Clients[0].TargetEntry != "" {
+		t.Fatal("la vista modificó el resultado guardado")
+	}
+}

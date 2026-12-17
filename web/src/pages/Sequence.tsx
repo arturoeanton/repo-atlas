@@ -2,7 +2,8 @@
 import { SqlBlock, SqlExplain } from '../components/SqlExplain'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { completeURLs, useFlow, useFlows, useURLsAI, useWorkspace } from '../api/client'
+import { completeURLs, useFlow, useFlows, useTopology, useURLsAI, useWorkspace } from '../api/client'
+import { ClientEntry } from './topology/ClientEntry'
 import { useQueryClient } from '@tanstack/react-query'
 import { AICompletion } from '../components/AICompletion'
 import type { DbQuery, Finding, Flow, FlowDetail, FlowStep, FlowSummary, Participant } from '../api/types'
@@ -110,6 +111,7 @@ function SequenceBody({ workspace, flowId, flows, flowsError, detail, loading, e
 
       <div style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 20 }}>
         {flow && <URLCompletion workspace={workspace} flow={flow} />}
+        {analyzed && <FlowCorrections workspace={workspace} flow={analyzed} flows={flows} />}
         {/* Wrapper: the card's flex basis is a width, not a height, in this column. */}
         <div style={{ minWidth: 0, display: 'flex' }}>
         <DiagramCard label="Diagrama de secuencia" title="Diagrama de secuencia"
@@ -263,6 +265,32 @@ function StepPanel({ step, byId, findings, query }: { step?: FlowStep; byId: Map
           </ul>
         )}
       </div>
+    </section>
+  )
+}
+
+/**
+ * What a person can correct in this flow: where the calls made through a
+ * package client arrive. The code of the package is not in the workspace,
+ * so the flow stops at the service until someone says the endpoint.
+ */
+function FlowCorrections({ workspace, flow, flows }: { workspace: string; flow: Flow; flows: FlowSummary[] | undefined }) {
+  const ws = useWorkspace(workspace)
+  const topo = useTopology(workspace, ws.data?.result_id)
+  const types = new Set([...(flow.detail?.steps ?? []), ...flow.steps].map((s) => s.client).filter(Boolean))
+  if (!types.size) return null
+  const repos = new Set(flow.repos ?? [])
+  const clients = (topo.data?.clients ?? []).filter((c) => types.has(c.type) && c.target && (repos.has(c.repo) || c.repo === flow.repo))
+  if (!clients.length) return null
+  return (
+    <section className="card" aria-label="Corregir este flujo" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <p className="gv-eyebrow" style={{ margin: 0 }}>Corregir este flujo</p>
+      {clients.map((c) => (
+        <div key={c.repo + c.type} style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
+          <span><strong>{c.repo}</strong> llama a <strong>{c.target}</strong> con <code>{c.type}</code>, un cliente de paquete.</span>
+          <ClientEntry slug={workspace} c={c} flows={flows} canEdit={!!ws.data?.can_edit} />
+        </div>
+      ))}
     </section>
   )
 }
