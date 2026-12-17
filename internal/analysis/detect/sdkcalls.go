@@ -499,6 +499,51 @@ func csLib(recvFull, recv string, usings []string) (sdk.Lib, bool) {
 	return found, n == 1
 }
 
+// csNameArg is the store name a C# call passes at a position, when it is a
+// literal or a constant the repo resolves.
+func (d *detector) csNameArg(c model.Call, i int) string {
+	if i >= len(c.Args) {
+		return ""
+	}
+	if v, ok := d.res.Arg(c.Args[i], c.Func); ok && storeNameRe.MatchString(v) {
+		return v
+	}
+	return ""
+}
+
+// csContainers gives the item operations of a C# document-store client the
+// container they work on: when a file names exactly one container or
+// collection of that store, every operation of the file on it is on that one.
+// A file that names several leaves its operations without a name.
+func (d *detector) csContainers() {
+	type key struct{ path, db string }
+	named := map[key]*model.Outbound{}
+	several := map[key]bool{}
+	for i := range d.out.Outbounds {
+		o := &d.out.Outbounds[i]
+		if o.Kind != model.OutDB || !strings.HasSuffix(o.Evidence.Path, ".cs") || (o.Method != "GetContainer" && o.Method != "GetCollection") || len(o.Tables) != 1 {
+			continue
+		}
+		k := key{o.Evidence.Path, o.DB}
+		if prev, ok := named[k]; ok && prev.Tables[0] != o.Tables[0] {
+			several[k] = true
+		}
+		named[k] = o
+	}
+	for i := range d.out.Outbounds {
+		o := &d.out.Outbounds[i]
+		k := key{o.Evidence.Path, o.DB}
+		src, ok := named[k]
+		if !ok || several[k] || o.Kind != model.OutDB || len(o.Tables) != 0 || o.Method == "connect" {
+			continue
+		}
+		o.Tables = []string{src.Tables[0]}
+		if o.Store == "" {
+			o.Store = src.Store
+		}
+	}
+}
+
 // csSDKOut is goSDKOut for C#, from the Roslyn index.
 func (d *detector) csSDKOut(c model.Call, recv string, ev model.Evidence) (handled bool, lib sdk.Lib) {
 	if d.in.CS == nil || !strings.HasSuffix(c.Path, ".cs") {
@@ -514,6 +559,28 @@ func (d *detector) csSDKOut(c model.Call, recv string, ev model.Evidence) (handl
 	}
 	switch lib.Cat {
 	case sdk.CatDoc, sdk.CatKV, sdk.CatSearch, sdk.CatStorage:
+		// The names the code gives: the database and the container or
+		// collection («client.GetContainer("shopdb", "orders")»,
+		// «db.GetCollection<Order>("orders")»).
+		if lib.Cat == sdk.CatDoc {
+			switch c.Name {
+			case "GetDatabase":
+				if n := d.csNameArg(c, 0); n != "" {
+					d.addOut(model.Outbound{Kind: model.OutDB, DB: lib.Kind, Method: "connect", Store: n, FromFunc: c.Func, Resolved: true, Evidence: ev})
+				}
+				return true, lib
+			case "GetContainer":
+				if n := d.csNameArg(c, 1); n != "" {
+					d.addOut(model.Outbound{Kind: model.OutDB, DB: lib.Kind, Method: c.Name, Store: d.csNameArg(c, 0), Tables: []string{n}, Access: "read", FromFunc: c.Func, Resolved: true, Evidence: ev})
+				}
+				return true, lib
+			case "GetCollection":
+				if n := d.csNameArg(c, 0); n != "" {
+					d.addOut(model.Outbound{Kind: model.OutDB, DB: lib.Kind, Method: c.Name, Tables: []string{n}, Access: "read", FromFunc: c.Func, Resolved: true, Evidence: ev})
+				}
+				return true, lib
+			}
+		}
 		if csPlumbingRe.MatchString(c.Name) {
 			return true, lib
 		}
