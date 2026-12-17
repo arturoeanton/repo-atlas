@@ -6,8 +6,11 @@
 // Nothing of the analyzed repo runs: there is no restore, no MSBuild, no
 // script of the package. The assemblies are only read as metadata.
 //
-// Only packages of the SDK catalog are requested (database drivers, brokers,
-// cloud SDKs): the name of a private package never leaves the machine.
+// Only packages of the SDK catalog are requested from nuget.org (database
+// drivers, brokers, cloud SDKs): the name of a private package never goes
+// there. The packages of an organization come from its own feed, when the
+// operator configures one (see Private): only the ids under the prefixes the
+// operator names are asked for, and only to that feed.
 package nuget
 
 import (
@@ -19,6 +22,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -178,7 +182,94 @@ type Resolver struct {
 	Cache  string       // directory of the cache
 	Client *http.Client // nil: a client with a timeout
 	Feed   string       // "" = nuget.org
+	// Private is the organization's own feed, nil when there is none.
+	Private *Private
+	// Warn receives what a person should know (the private feed rejected
+	// the credentials); never a secret. nil: nothing is reported.
+	Warn func(string)
 }
+
+// Private is a NuGet v3 feed of an organization (Azure Artifacts, GitHub
+// Packages, a self-hosted one) and the package ids that live in it.
+type Private struct {
+	// URL is the feed: its service index (…/index.json) or the base of its
+	// flat container.
+	URL string
+	// User and Token authenticate (HTTP Basic). They are sent only to the
+	// host of URL, over HTTPS, and never logged.
+	User, Token string
+	// Prefixes are the ids that belong to the feed («Acme.» matches
+	// Acme.Contracts). A package outside them is never asked to it.
+	Prefixes []string
+
+	base string // the flat container, resolved once
+	dead bool   // the feed failed in a way that will not change during this run
+}
+
+// PrivateFromEnv reads the organization's feed from the environment:
+// NUGET_PRIVATE_FEED, NUGET_PRIVATE_PREFIXES (comma separated) and, when it
+// needs them, NUGET_PRIVATE_USER and NUGET_PRIVATE_TOKEN. nil when it is not
+// configured, or is configured in a way that would be unsafe (credentials
+// over plain HTTP, no prefixes).
+func PrivateFromEnv() (*Private, error) {
+	u := strings.TrimSpace(os.Getenv("NUGET_PRIVATE_FEED"))
+	if u == "" {
+		return nil, nil
+	}
+	p := &Private{URL: u, User: os.Getenv("NUGET_PRIVATE_USER"), Token: os.Getenv("NUGET_PRIVATE_TOKEN")}
+	for _, x := range strings.Split(os.Getenv("NUGET_PRIVATE_PREFIXES"), ",") {
+		if x = strings.TrimSpace(x); x != "" {
+			p.Prefixes = append(p.Prefixes, x)
+		}
+	}
+	if err := p.valid(); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func (p *Private) valid() error {
+	pu, err := url.Parse(p.URL)
+	if err != nil || pu.Host == "" || pu.Scheme != "https" && pu.Scheme != "http" {
+		return errors.New("feed privado de NuGet: NUGET_PRIVATE_FEED no es una URL http(s)")
+	}
+	if pu.User != nil {
+		return errors.New("feed privado de NuGet: las credenciales no van en la URL (usa NUGET_PRIVATE_USER y NUGET_PRIVATE_TOKEN)")
+	}
+	if pu.Scheme == "http" && p.Token != "" && !loopback(pu.Hostname()) {
+		return errors.New("feed privado de NuGet: con credenciales el feed debe ser https")
+	}
+	if len(p.Prefixes) == 0 {
+		return errors.New("feed privado de NuGet: falta NUGET_PRIVATE_PREFIXES (qué paquetes son de ese feed)")
+	}
+	for _, x := range p.Prefixes {
+		if !idRe.MatchString(x) {
+			return errors.New("feed privado de NuGet: prefijo de paquete inválido en NUGET_PRIVATE_PREFIXES")
+		}
+	}
+	return nil
+}
+
+func loopback(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+// owns reports whether a package id belongs to the private feed.
+func (p *Private) owns(id string) bool {
+	if p == nil || !idRe.MatchString(id) {
+		return false
+	}
+	for _, x := range p.Prefixes {
+		if len(id) >= len(x) && strings.EqualFold(id[:len(x)], x) {
+			return true
+		}
+	}
+	return false
+}
+
+// wanted: the package may be requested, and from which feed. A private id
+// is never asked to nuget.org, whatever the catalog says.
+func (r Resolver) wanted(id string) bool { return r.Private.owns(id) || Public(id) }
 
 // DefaultCache is the cache directory when none is configured.
 func DefaultCache() string {
@@ -212,7 +303,7 @@ func (r Resolver) Assemblies(ctx context.Context, dir string) (dlls, packages []
 		it := queue[0]
 		queue = queue[1:]
 		id := strings.ToLower(it.ref.ID)
-		if seen[id] || !Public(it.ref.ID) {
+		if seen[id] || !r.wanted(it.ref.ID) {
 			continue
 		}
 		seen[id] = true
@@ -232,7 +323,7 @@ func (r Resolver) Assemblies(ctx context.Context, dir string) (dlls, packages []
 		// the catalog are followed.
 		if it.depth < maxDepth {
 			for _, d := range dependencies(filepath.Join(r.Cache, id, ver)) {
-				if !seen[strings.ToLower(d.ID)] && Public(d.ID) {
+				if !seen[strings.ToLower(d.ID)] && r.wanted(d.ID) {
 					queue = append(queue, item{d, it.depth + 1})
 				}
 			}
@@ -274,7 +365,68 @@ func (r Resolver) feed() string {
 	return feed
 }
 
-func (r Resolver) get(ctx context.Context, url string, limit int64) ([]byte, error) {
+// errPrivate: the private feed cannot be used in this run.
+var errPrivate = errors.New("nuget: feed privado no disponible")
+
+// feedFor returns the flat container a package is fetched from, and the
+// private feed when it is that one.
+func (r Resolver) feedFor(ctx context.Context, id string) (string, *Private, error) {
+	p := r.Private
+	if !p.owns(id) {
+		return r.feed(), nil, nil
+	}
+	if p.dead {
+		return "", p, errPrivate
+	}
+	if p.base == "" {
+		base := strings.TrimRight(p.URL, "/")
+		if strings.HasSuffix(strings.ToLower(base), "/index.json") {
+			// The service index names the flat container.
+			b, err := r.getFrom(ctx, p.URL, 2<<20, p)
+			if err != nil {
+				return "", p, err
+			}
+			var ix struct {
+				Resources []struct {
+					ID   string `json:"@id"`
+					Type string `json:"@type"`
+				} `json:"resources"`
+			}
+			base = ""
+			if json.Unmarshal(b, &ix) == nil {
+				for _, res := range ix.Resources {
+					if strings.HasPrefix(res.Type, "PackageBaseAddress") && sameHost(p.URL, res.ID) {
+						base = strings.TrimRight(res.ID, "/")
+						break
+					}
+				}
+			}
+			if base == "" {
+				p.dead = true
+				r.warn("feed privado de NuGet: su índice no publica un contenedor de paquetes (PackageBaseAddress) en el mismo host")
+				return "", p, errPrivate
+			}
+		}
+		p.base = base
+	}
+	return p.base, p, nil
+}
+
+func (r Resolver) warn(msg string) {
+	if r.Warn != nil {
+		r.Warn(msg)
+	}
+}
+
+// sameHost: the credentials are sent to the host the operator named, never
+// to one a response points at.
+func sameHost(a, b string) bool {
+	ua, err1 := url.Parse(a)
+	ub, err2 := url.Parse(b)
+	return err1 == nil && err2 == nil && ua.Scheme == ub.Scheme && strings.EqualFold(ua.Host, ub.Host)
+}
+
+func (r Resolver) getFrom(ctx context.Context, url string, limit int64, p *Private) ([]byte, error) {
 	c := r.Client
 	if c == nil {
 		c = &http.Client{Timeout: 60 * time.Second}
@@ -284,11 +436,23 @@ func (r Resolver) get(ctx context.Context, url string, limit int64) ([]byte, err
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "repoatlas-csindex")
+	if p != nil && p.Token != "" && sameHost(p.URL, url) {
+		// Go drops the header when a redirect leaves the host (the blob
+		// store a feed hands the download to).
+		req.SetBasicAuth(p.User, p.Token)
+	}
 	res, err := c.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer res.Body.Close() //nolint:errcheck // read-only
+	if p != nil && (res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden) {
+		if !p.dead {
+			p.dead = true
+			r.warn(fmt.Sprintf("feed privado de NuGet: rechazó las credenciales (%d); los tipos de sus paquetes quedan sin resolver", res.StatusCode))
+		}
+		return nil, errPrivate
+	}
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("nuget: %s", res.Status)
 	}
@@ -304,6 +468,10 @@ func (r Resolver) get(ctx context.Context, url string, limit int64) ([]byte, err
 
 // fetch returns the assemblies of one package, from the cache or the feed.
 func (r Resolver) fetch(ctx context.Context, id, want string) (string, []string, error) {
+	base, priv, err := r.feedFor(ctx, id)
+	if err != nil {
+		return "", nil, err
+	}
 	ver := strings.ToLower(strings.TrimSpace(want))
 	if !versionRe.MatchString(ver) {
 		// Floating or range («1.*», «[7.0,8.0)», none): the feed's newest
@@ -315,7 +483,7 @@ func (r Resolver) fetch(ctx context.Context, id, want string) (string, []string,
 		if v := r.cached(id, prefix); v != "" {
 			ver = v
 		} else {
-			b, err := r.get(ctx, r.feed()+"/"+id+"/index.json", 4<<20)
+			b, err := r.getFrom(ctx, base+"/"+id+"/index.json", 4<<20, priv)
 			if err != nil {
 				return "", nil, err
 			}
@@ -334,7 +502,7 @@ func (r Resolver) fetch(ctx context.Context, id, want string) (string, []string,
 	if unpacked(dst) {
 		return ver, listDLLs(dst), nil
 	}
-	b, err := r.get(ctx, r.feed()+"/"+id+"/"+ver+"/"+id+"."+ver+".nupkg", maxNupkg)
+	b, err := r.getFrom(ctx, base+"/"+id+"/"+ver+"/"+id+"."+ver+".nupkg", maxNupkg, priv)
 	if err != nil {
 		return "", nil, err
 	}

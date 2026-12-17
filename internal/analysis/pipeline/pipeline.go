@@ -378,7 +378,14 @@ func csharpIndex(ctx context.Context, name string, p *partial, notes *[]string) 
 	// stay offline unless they ask for it.
 	var refs []string
 	if v := os.Getenv("CSINDEX_NUGET"); v != "off" && (v == "on" || !testing.Testing()) {
-		refs, _ = nuget.Resolver{Cache: nuget.DefaultCache()}.Assemblies(ctx, p.dir)
+		// The organization's own feed, when the operator configured one:
+		// only its packages are asked to it.
+		priv, err := nuget.PrivateFromEnv()
+		if err != nil {
+			*notes = append(*notes, name+": "+err.Error()+"; se ignora ese feed")
+		}
+		warn := func(msg string) { *notes = append(*notes, name+": "+msg) }
+		refs, _ = nuget.Resolver{Cache: nuget.DefaultCache(), Private: priv, Warn: warn}.Assemblies(ctx, p.dir)
 	}
 	ix, err := csindex.Run(ctx, bin, p.dir, refs...)
 	if err != nil {

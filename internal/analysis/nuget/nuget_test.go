@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -162,5 +163,128 @@ func TestCacheEntryWithoutManifestIsFetchedAgain(t *testing.T) {
 	}
 	if r.Assemblies(context.Background(), repo); fetched != 1 {
 		t.Errorf("a whole entry was fetched again (%d)", fetched)
+	}
+}
+
+// The packages of an organization come from its own feed: only the ids
+// under its prefixes, only to it, with its credentials; nuget.org is never
+// asked for them nor sees the credentials.
+func TestPrivateFeed(t *testing.T) {
+	var public, private []string
+	pub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		public = append(public, r.URL.Path)
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("the public feed received credentials: %s", r.URL.Path)
+		}
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/index.json"):
+			w.Write([]byte(`{"versions":["8.0.3"]}`))
+		case strings.HasSuffix(r.URL.Path, ".nupkg"):
+			w.Write(nupkg(t, map[string]string{"lib/net8.0/Npgsql.dll": "pg", "Npgsql.nuspec": "<x/>"}))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer pub.Close()
+	token := "t0ken"
+	var priv *httptest.Server
+	priv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		private = append(private, r.URL.Path)
+		if u, p, ok := r.BasicAuth(); !ok || u != "ci" || p != token {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/v3/index.json":
+			w.Write([]byte(`{"resources":[{"@id":"https://evil.example/flat/","@type":"PackageBaseAddress/3.0.0"},{"@id":"` + priv.URL + `/flat/","@type":"PackageBaseAddress/3.0.0"}]}`))
+		case "/flat/acme.contracts/1.2.0/acme.contracts.1.2.0.nupkg":
+			w.Write(nupkg(t, map[string]string{"lib/net8.0/Acme.Contracts.dll": "contracts",
+				"Acme.Contracts.nuspec": `<package><dependencies><dependency id="Acme.Core" version="2.0.0" /><dependency id="Other.Private" version="1.0.0" /></dependencies></package>`}))
+		case "/flat/acme.core/2.0.0/acme.core.2.0.0.nupkg":
+			w.Write(nupkg(t, map[string]string{"lib/net8.0/Acme.Core.dll": "core", "Acme.Core.nuspec": "<x/>"}))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer priv.Close()
+
+	repo := t.TempDir()
+	write(t, filepath.Join(repo, "a.csproj"), `<PackageReference Include="Npgsql" Version="8.0.3" /><PackageReference Include="Acme.Contracts" Version="1.2.0" /><PackageReference Include="Other.Private" Version="1.0.0" />`)
+	names := func(dlls []string) string {
+		var out []string
+		for _, d := range dlls {
+			out = append(out, filepath.Base(d))
+		}
+		sort.Strings(out)
+		return strings.Join(out, " ")
+	}
+
+	var warns []string
+	r := Resolver{Cache: t.TempDir(), Feed: pub.URL, Warn: func(m string) { warns = append(warns, m) },
+		Private: &Private{URL: priv.URL + "/v3/index.json", User: "ci", Token: token, Prefixes: []string{"Acme."}}}
+	dlls, _ := r.Assemblies(context.Background(), repo)
+	if got := names(dlls); got != "Acme.Contracts.dll Acme.Core.dll Npgsql.dll" {
+		t.Errorf("assemblies: %s", got)
+	}
+	for _, p := range public {
+		if l := strings.ToLower(p); strings.Contains(l, "acme") || strings.Contains(l, "other") {
+			t.Errorf("the public feed was asked for a private package: %s", p)
+		}
+	}
+	for _, p := range private {
+		if l := strings.ToLower(p); strings.Contains(l, "npgsql") || strings.Contains(l, "other") {
+			t.Errorf("the private feed was asked for a package outside its prefixes: %s", p)
+		}
+	}
+	if len(warns) != 0 {
+		t.Errorf("warnings: %v", warns)
+	}
+
+	// Rejected credentials: said once, without the token, and the public
+	// packages still resolve.
+	warns, private = nil, nil
+	r = Resolver{Cache: t.TempDir(), Feed: pub.URL, Warn: func(m string) { warns = append(warns, m) },
+		Private: &Private{URL: priv.URL + "/flat", User: "ci", Token: "wrong-" + token, Prefixes: []string{"Acme."}}}
+	dlls, _ = r.Assemblies(context.Background(), repo)
+	if got := names(dlls); got != "Npgsql.dll" {
+		t.Errorf("assemblies with rejected credentials: %s", got)
+	}
+	if len(warns) != 1 || !strings.Contains(warns[0], "rechazó las credenciales") || strings.Contains(warns[0], token) {
+		t.Errorf("warnings: %q", warns)
+	}
+	if len(private) != 1 {
+		t.Errorf("a feed that rejects the credentials was asked %d times", len(private))
+	}
+}
+
+func TestPrivateFeedSettings(t *testing.T) {
+	for name, c := range map[string]struct {
+		feed, prefixes, token string
+		ok, nilFeed           bool
+	}{
+		"not configured":             {"", "", "", true, true},
+		"https with a token":         {"https://pkgs.example/v3/index.json", "Acme., Contoso.", "x", true, false},
+		"a token over plain http":    {"http://pkgs.example/v3/index.json", "Acme.", "x", false, true},
+		"plain http on this machine": {"http://localhost:5000/v3/index.json", "Acme.", "x", true, false},
+		"without prefixes":           {"https://pkgs.example/v3/index.json", "", "x", false, true},
+		"credentials in the URL":     {"https://ci:x@pkgs.example/v3/index.json", "Acme.", "", false, true},
+		"a prefix that is no id":     {"https://pkgs.example/v3/index.json", "../x", "", false, true},
+	} {
+		t.Setenv("NUGET_PRIVATE_FEED", c.feed)
+		t.Setenv("NUGET_PRIVATE_PREFIXES", c.prefixes)
+		t.Setenv("NUGET_PRIVATE_TOKEN", c.token)
+		p, err := PrivateFromEnv()
+		if (err == nil) != c.ok || (p == nil) != c.nilFeed {
+			t.Errorf("%s: feed=%v err=%v", name, p != nil, err)
+		}
+		if err != nil && c.token != "" && strings.Contains(err.Error(), "ci:x") {
+			t.Errorf("%s: the error repeats the URL with its credentials", name)
+		}
+	}
+	p := &Private{Prefixes: []string{"Acme."}}
+	for id, want := range map[string]bool{"Acme.Contracts": true, "acme.core": true, "Acme": false, "AcmeX.Lib": false, "Npgsql": false, "Acme./../x": false} {
+		if p.owns(id) != want {
+			t.Errorf("owns(%q) = %v", id, !want)
+		}
 	}
 }
