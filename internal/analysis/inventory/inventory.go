@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -81,6 +82,9 @@ type File struct {
 // reading), names that are not valid UTF-8 or carry control characters,
 // directories deeper than MaxDepth and minified bundles. At most MaxFiles
 // are returned; truncated reports whether some were left out.
+// pageFileRe matches the files that are pages of a user interface.
+var pageFileRe = regexp.MustCompile(`(?i)\.(razor|cshtml|vue|svelte)$|(^|/)(templates|views|pages)/([^/]+/)*[^/]+\.(html|tmpl|gohtml|jinja2?|ejs|hbs|pug)$`)
+
 func Walk(root string) (files []File, truncated bool, err error) {
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -389,6 +393,11 @@ func Run(root string) (Result, error) {
 			continue // binary
 		}
 		inv.TotalFiles++
+		if pageFileRe.MatchString(f.Rel) {
+			if d := filepath.ToSlash(filepath.Dir(f.Rel)); len(inv.Pages) < 400 && !slices.Contains(inv.Pages, d) {
+				inv.Pages = append(inv.Pages, d)
+			}
+		}
 		switch {
 		case manifestNames[base], strings.HasSuffix(lower, ".csproj"), strings.HasSuffix(lower, ".sln"), strings.HasSuffix(lower, ".slnx"),
 			strings.HasSuffix(lower, ".fsproj"), strings.HasPrefix(lower, "requirements") && strings.HasSuffix(lower, ".txt"):

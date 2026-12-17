@@ -31,7 +31,27 @@ func TestLocalDir(t *testing.T) {
 			fmt.Println("E", e.Kind, e.Method, e.Route, e.Handler, e.Evidence.Path, e.Evidence.Line)
 		}
 		for _, o := range r.Outbounds {
-			fmt.Println("O", o.Kind, o.Method, o.DB, o.Host, o.Route, o.Evidence.Path, o.Evidence.Line)
+			fmt.Println("O", o.Kind, o.Method, o.DB, o.Host, o.Route, o.Evidence.Path, o.Evidence.Line, "ref="+o.BaseRef, "svc="+o.Service+"."+o.RPC, "sys="+o.System, "topic="+o.Topic)
+		}
+	}
+	// RA_GREP=text: the calls and classes whose text contains it (debug).
+	if g := os.Getenv("RA_GREP"); g != "" {
+		for _, r := range ws.Repos {
+			for _, c := range r.Facts.Calls {
+				if strings.Contains(c.Callee, g) {
+					fmt.Printf("CALL %s name=%s new=%v %s:%d args=%v\n", c.Callee, c.Name, c.New, c.Path, c.Line, c.Args)
+				}
+			}
+			for _, c := range r.Facts.Consts {
+				if strings.Contains(c.Name, g) || strings.Contains(c.Path, g) {
+					fmt.Printf("CONST %s = %q kind=%s %s:%d func=%s\n", c.Name, c.Value, c.Kind, c.Path, c.Line, c.Func)
+				}
+			}
+			for _, c := range r.Facts.Classes {
+				if strings.Contains(c.Name, g) || strings.Contains(strings.Join(c.Bases, ","), g) {
+					fmt.Printf("CLASS %s bases=%v %s:%d\n", c.Name, c.Bases, c.Path, c.Line)
+				}
+			}
 		}
 	}
 	fmt.Println("flows", len(ws.Flows))
@@ -39,7 +59,7 @@ func TestLocalDir(t *testing.T) {
 	if os.Getenv("RA_AUDIT") != "" {
 		for _, r := range ws.Repos {
 			for _, u := range r.Units {
-				fmt.Printf("AUD-UNIT %s dir=%q %s (%s) entries=%v uses=%v\n", u.Name, u.Dir, u.Kind, u.Runs, u.Entries, u.Uses)
+				fmt.Printf("AUD-UNIT %s dir=%q %s (%s) entries=%v uses=%v ui=%v\n", u.Name, u.Dir, u.Kind, u.Runs, u.Entries, u.Uses, u.UI)
 			}
 			grp := map[string]int{}
 			for _, o := range r.Outbounds {

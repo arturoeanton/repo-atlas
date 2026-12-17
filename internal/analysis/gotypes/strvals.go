@@ -134,6 +134,16 @@ func valOf(e ast.Expr, c valCtx) (strVal, bool) {
 	return strVal{}, false
 }
 
+func callName(c *ast.CallExpr) string {
+	switch f := c.Fun.(type) {
+	case *ast.Ident:
+		return f.Name
+	case *ast.SelectorExpr:
+		return f.Sel.Name
+	}
+	return ""
+}
+
 var sprintfRest = regexp.MustCompile(`%[-+# 0-9.]*[a-zA-Z]`)
 
 func retKey(dir, recv, fn string) string { return dir + "|" + recv + "|" + fn }
@@ -300,6 +310,33 @@ func (g *Index) buildStrings(files []parsedFile) {
 					case *ast.CallExpr: // f(a, b): what each parameter receives
 						if len(s.Args) == 0 || len(s.Args) > 12 {
 							break
+						}
+						// mustMapEnv(&svc.shippingAddr, "SHIPPING_ADDR"): the
+						// function fills the pointed field from the environment.
+						if name := callName(s); len(s.Args) >= 2 && envCallRe.MatchString(name) {
+							env, def, target := "", "", ast.Expr(nil)
+							for _, a := range s.Args {
+								if u, ok := a.(*ast.UnaryExpr); ok && u.Op == token.AND {
+									target = u.X
+								} else if lit, ok := strLit(a); ok {
+									if env == "" && envNameRe.MatchString(lit) {
+										env = lit
+									} else if def == "" {
+										def = lit
+									}
+								}
+							}
+							if env != "" && target != nil {
+								v := strVal{env: env, lit: def}
+								switch t := target.(type) {
+								case *ast.Ident:
+									loc[t.Name] = append(loc[t.Name], v)
+								case *ast.SelectorExpr:
+									if id, ok := t.X.(*ast.Ident); ok && own[id.Name] != "" {
+										addField(own[id.Name], t.Sel.Name, v)
+									}
+								}
+							}
 						}
 						for _, target := range callees(s) {
 							row := x.args[target]

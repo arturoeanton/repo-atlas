@@ -267,7 +267,7 @@ func Finish(ctx context.Context, p *partial, protos detect.ProtoIndex, opts Opti
 		}
 	})
 	guard(&notes, name+": desplegables", func() {
-		r.Units = deploy.Units(deploy.Input{Repo: name, Inv: r.Inventory, Facts: r.Facts, Entries: r.Entries, Outbounds: r.Outbounds,
+		in := deploy.Input{Repo: name, Inv: r.Inventory, Facts: r.Facts, Entries: r.Entries, Outbounds: r.Outbounds,
 			Read: func(rel string) []byte {
 				if b, ok := p.sources[rel]; ok {
 					return b
@@ -276,7 +276,18 @@ func Finish(ctx context.Context, p *partial, protos detect.ProtoIndex, opts Opti
 					return nil
 				}
 				return monorepo.ReadInside(p.dir, rel)
-			}})
+			}}
+		in.Sources = p.sources
+		r.Units = deploy.Units(in)
+		// A repo of several programs: each database by the name the program
+		// that owns the code registers.
+		if stores := deploy.Stores(in, r.Units, r.Config.Env); len(stores) > 0 {
+			for i := range r.Outbounds {
+				if n := stores[r.Outbounds[i].ID]; n != "" {
+					r.Outbounds[i].Store = n
+				}
+			}
+		}
 	})
 	p.notes["monorepo"] = append(p.notes["monorepo"], notes...)
 	notes = nil

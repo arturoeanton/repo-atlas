@@ -128,6 +128,9 @@ func exprType(e ast.Expr) string {
 		return baseType(t.Type)
 	case *ast.CallExpr:
 		n := baseType(t.Fun)
+		if id, ok := t.Fun.(*ast.Ident); ok && id.Name == "new" && len(t.Args) == 1 {
+			return baseType(t.Args[0]) // new(T)
+		}
 		if strings.HasPrefix(n, "New") && len(n) > 3 {
 			return n[3:]
 		}
@@ -282,6 +285,18 @@ func Build(src map[string][]byte) *Index {
 		}
 	}
 	return g
+}
+
+// TypeOf is the declared or inferred type of a name inside a function (a
+// parameter, a local, a package variable), "" when the code does not say.
+func (g *Index) TypeOf(p, fn, recv, name string) string {
+	if g == nil {
+		return ""
+	}
+	if t := g.locals[localKey(p, fn, recv)][name]; t != "" {
+		return t
+	}
+	return g.vars[path.Dir(p)][name]
 }
 
 // Target is a dispatch target: the type that owns the method and how sure

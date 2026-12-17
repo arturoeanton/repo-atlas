@@ -3,6 +3,7 @@ package detect
 import (
 	"bytes"
 	"fmt"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -53,8 +54,9 @@ type detector struct {
 	// namedConsumers: see flushNamedConsumers.
 	namedConsumers []model.Entry
 	seenOut        map[string]bool
-	clients        map[string]model.Evidence // gRPC service -> client creation
-	cs             csClients                 // C# package clients (Roslyn)
+	clients        map[string]model.Evidence  // gRPC service -> client creation
+	clientRoots    map[string]map[string]bool // gRPC service -> programs that create a client
+	cs             csClients                  // C# package clients (Roslyn)
 	frontend       bool
 	px             *prefixIndex
 	db             *dbIndex
@@ -70,6 +72,53 @@ type detector struct {
 	// classes by name and by base (inherited routes), built on first use
 	classByName map[string][]model.Class
 	subclasses  map[string][]model.Class
+	gen         map[string]bool   // path -> generated code (lazy)
+	busFiles    map[string]bool   // C# files that implement the repo's own bus (lazy)
+	csHTTP      map[string]string // C# typed HttpClient class -> registered address
+	csHTTPNamed map[string]string // C# named HttpClient -> registered address
+	grpcHost    map[string]string // gRPC service -> address its client is registered with
+	roots       []string          // directories that hold a manifest, longest first (lazy)
+}
+
+// generated reports whether a file is generated code (stubs, designers).
+func (d *detector) generated(p string) bool {
+	if g, ok := d.gen[p]; ok {
+		return g
+	}
+	if d.gen == nil {
+		d.gen = map[string]bool{}
+	}
+	g := symbols.IsGenerated(p, d.in.Sources[p])
+	d.gen[p] = g
+	return g
+}
+
+// moduleRoot is the directory of the nearest manifest above a file: the
+// program or package the file belongs to inside a repo that holds several.
+func (d *detector) moduleRoot(p string) string {
+	if d.roots == nil {
+		seen := map[string]bool{}
+		for _, m := range d.in.Inv.Manifests {
+			dir := path.Dir(m)
+			if dir == "." {
+				dir = ""
+			}
+			if !seen[dir] {
+				seen[dir] = true
+				d.roots = append(d.roots, dir)
+			}
+		}
+		sort.Slice(d.roots, func(i, j int) bool { return len(d.roots[i]) > len(d.roots[j]) })
+		if d.roots == nil {
+			d.roots = []string{}
+		}
+	}
+	for _, r := range d.roots {
+		if r == "" || strings.HasPrefix(p, r+"/") {
+			return r
+		}
+	}
+	return ""
 }
 
 // Run detects entries and outbounds in one repo.
@@ -78,7 +127,7 @@ func Run(in Input) Result {
 		in: in, res: NewResolver(in.Facts, in.Config),
 		funcs: map[string]model.Function{}, byName: map[string][]model.Function{},
 		seenEntry: map[string]bool{}, seenOut: map[string]bool{}, clients: map[string]model.Evidence{},
-		celery: map[string]string{}, bullQ: map[string]string{}, callsAt: map[string][]*model.Call{}, usedIDs: map[string]bool{},
+		grpcHost: map[string]string{}, celery: map[string]string{}, bullQ: map[string]string{}, callsAt: map[string][]*model.Call{}, usedIDs: map[string]bool{},
 	}
 	for i := range in.Facts.Calls {
 		c := &in.Facts.Calls[i]
@@ -107,8 +156,11 @@ func Run(in Input) Result {
 	d.flushNamedConsumers()
 	d.backgroundJobs()
 	d.grpcServers()
+	d.csEvents()
 	d.nextRoutes()
+	d.csRegistrations()
 	d.outbounds()
+	d.csClientHosts()
 	d.statusCodes()
 	sort.SliceStable(d.out.Entries, func(i, j int) bool {
 		a, b := d.out.Entries[i], d.out.Entries[j]
@@ -728,11 +780,43 @@ func (d *detector) topics(c model.Call) []string {
 	return out
 }
 
+func isGRPCInfra(svc string) bool {
+	return grpcInfra[svc] || strings.EqualFold(svc, "health") || strings.EqualFold(svc, "reflection")
+}
+
+// addClient records where a gRPC client of a service is created.
+func (d *detector) addClient(svc string, ev model.Evidence) {
+	if d.generated(ev.Path) || symbols.IsTestPath(ev.Path) || isGRPCInfra(svc) {
+		return
+	}
+	d.clients[svc] = ev
+	if d.clientRoots == nil {
+		d.clientRoots = map[string]map[string]bool{}
+	}
+	if d.clientRoots[svc] == nil {
+		d.clientRoots[svc] = map[string]bool{}
+	}
+	d.clientRoots[svc][d.moduleRoot(ev.Path)] = true
+}
+
+// goTypes is the repo's Go declarations, built on first use.
+func (d *detector) goTypes() *gotypes.Index {
+	if d.gt == nil {
+		d.gt = gotypes.Build(d.in.Sources)
+	}
+	return d.gt
+}
+
 // grpcServers finds gRPC service implementations.
 var (
 	goRegisterRe = regexp.MustCompile(`^Register(\w+)Server$`)
-	goGatewayRe  = regexp.MustCompile(`^Register(\w+)Handler(?:FromEndpoint|Server|Client)?$`)
-	pyAddRe      = regexp.MustCompile(`^add_(\w+)Servicer_to_server$`)
+	// grpc-js: server.addService(pkg.Currency.service, {convert, …}) and
+	// the generated form server.addService(CurrencyService, impl).
+	jsAddServiceRe = regexp.MustCompile(`(?:^|\.)(\w+?)(?:Service)?\.service$|^(\w+?)Service$`)
+	// Services of the gRPC runtime itself: not part of the system's API.
+	grpcInfra   = map[string]bool{"Health": true, "ServerReflection": true}
+	goGatewayRe = regexp.MustCompile(`^Register(\w+)Handler(?:FromEndpoint|Server|Client)?$`)
+	pyAddRe     = regexp.MustCompile(`^add_(\w+)Servicer_to_server$`)
 )
 
 func (d *detector) grpcServers() {
@@ -746,18 +830,31 @@ func (d *detector) grpcServers() {
 		}
 	}
 	addRPCs := func(service, class, path string, line int, fw string) {
+		if isGRPCInfra(service) || d.generated(path) {
+			return
+		}
 		rpcs := d.in.Protos[service]
 		ev := d.ev(path, line)
+		root := d.moduleRoot(path)
 		if len(rpcs) == 0 {
 			d.addEntry(model.Entry{Kind: model.EntryGRPC, Service: service, Framework: fw, Evidence: ev})
 			return
 		}
 		for _, r := range rpcs {
+			// The method that serves the RPC: of the registered type when the
+			// code names it, else the one written (not generated) in the
+			// same program as the registration.
 			fid := ""
 			for _, f := range d.byName[strings.ToLower(r.Name)] {
-				if class == "" || f.Class == class {
+				if f.Test || d.generated(f.Path) {
+					continue
+				}
+				if class != "" && f.Class == class {
 					fid = f.ID
 					break
+				}
+				if class == "" && d.moduleRoot(f.Path) == root && (fid == "" || f.Path == path) {
+					fid = f.ID
 				}
 			}
 			e := model.Entry{Kind: model.EntryGRPC, Service: service, RPC: r.Name, Handler: r.Name, HandlerFunc: fid, Framework: fw, Evidence: ev}
@@ -790,10 +887,34 @@ func (d *detector) grpcServers() {
 	}
 	for _, c := range d.in.Facts.Calls {
 		if m := goRegisterRe.FindStringSubmatch(c.Name); m != nil {
-			addRPCs(m[1], "", c.Path, c.Line, "grpc-go")
+			// pb.RegisterXServer(srv, impl): impl's declared type owns the methods.
+			class := ""
+			if len(c.Args) >= 2 && c.Args[1].Kind == "ident" {
+				f := d.funcs[c.Func]
+				class = d.goTypes().TypeOf(c.Path, f.Name, f.Class, c.Args[1].Value)
+			} else if len(c.Args) >= 2 {
+				class = goLitTypeRe.FindString(strings.TrimLeft(c.Args[1].Value, "&"))
+				if i := strings.LastIndex(class, "."); i >= 0 {
+					class = class[i+1:]
+				}
+			}
+			addRPCs(m[1], class, c.Path, c.Line, "grpc-go")
 		}
 		if m := pyAddRe.FindStringSubmatch(c.Name); m != nil {
 			addRPCs(m[1], "", c.Path, c.Line, "grpcio")
+		}
+		if c.Name == "addService" && len(c.Args) >= 1 && isJSPath(c.Path) {
+			if m := jsAddServiceRe.FindStringSubmatch(strings.TrimSpace(c.Args[0].Value)); m != nil {
+				svc := m[1] + m[2]
+				if _, ok := d.in.Protos[svc]; !ok {
+					if _, ok := d.in.Protos[svc+"Service"]; ok {
+						svc += "Service"
+					}
+				}
+				if len(d.in.Protos[svc]) > 0 {
+					addRPCs(svc, "", c.Path, c.Line, "grpc-js")
+				}
+			}
 		}
 	}
 }
@@ -820,6 +941,11 @@ func (d *detector) addOut(o model.Outbound) {
 	if symbols.IsTestPath(o.Evidence.Path) {
 		return
 	}
+	// A generated gRPC stub declares the call; the program makes it elsewhere.
+	// (A generated HTTP client is where the route is written: it stays.)
+	if o.Kind == model.OutGRPC && (isGRPCInfra(o.Service) || d.generated(o.Evidence.Path)) {
+		return
+	}
 	o.Repo = d.in.Repo
 	if o.Route != "" {
 		o.RouteKey = NormalizeRoute(o.Route)
@@ -834,10 +960,14 @@ func (d *detector) addOut(o model.Outbound) {
 
 var (
 	goNewClientRe = regexp.MustCompile(`^New(\w+)Client$`)
-	javaStubRe    = regexp.MustCompile(`(\w+)Grpc\.new(?:Blocking|Future)?Stub$`)
-	pyStubRe      = regexp.MustCompile(`^(\w+)Stub$`)
-	csClientRe    = regexp.MustCompile(`^(\w+)\.(\w+)Client$`)
-	httpNames     = map[string]string{
+	goLitTypeRe   = regexp.MustCompile(`^[\w.]+`)
+	// new pkg.CurrencyService(addr, creds) (grpc-js, proto-loader) and
+	// new CurrencyServiceClient(addr, creds) (generated).
+	jsGrpcClientRe = regexp.MustCompile(`(?:^|\.)(\w+?)(?:Client)?$`)
+	javaStubRe     = regexp.MustCompile(`(\w+)Grpc\.new(?:Blocking|Future)?Stub$`)
+	pyStubRe       = regexp.MustCompile(`^(\w+)Stub$`)
+	csClientRe     = regexp.MustCompile(`^(\w+)\.(\w+)Client$`)
+	httpNames      = map[string]string{
 		"getForObject": "GET", "getForEntity": "GET", "postForObject": "POST", "postForEntity": "POST", "exchange": "", "put": "PUT", "delete": "DELETE", "patch": "PATCH",
 		"GetAsync": "GET", "PostAsync": "POST", "PutAsync": "PUT", "DeleteAsync": "DELETE", "PatchAsync": "PATCH", "GetFromJsonAsync": "GET",
 		"PostAsJsonAsync": "POST", "PutAsJsonAsync": "PUT", "GetStringAsync": "GET", "SendAsync": "",
@@ -928,26 +1058,33 @@ func (d *detector) outbounds() {
 		ev := d.ev(c.Path, c.Line)
 		// gRPC client stubs
 		if m := goNewClientRe.FindStringSubmatch(c.Name); m != nil && (len(d.in.Protos[m[1]]) > 0 || strings.Contains(c.Callee, "pb.")) {
-			d.clients[m[1]] = ev
+			d.addClient(m[1], ev)
 			d.addOut(model.Outbound{Kind: model.OutGRPC, Service: m[1], FromFunc: c.Func, Resolved: true, Evidence: ev})
 			continue
 		}
 		if m := javaStubRe.FindStringSubmatch(c.Callee); m != nil {
-			d.clients[m[1]] = ev
+			d.addClient(m[1], ev)
 			d.addOut(model.Outbound{Kind: model.OutGRPC, Service: m[1], FromFunc: c.Func, Resolved: true, Evidence: ev})
 			continue
 		}
 		if c.New {
 			if m := csClientRe.FindStringSubmatch(c.Callee); m != nil && m[1] == m[2] {
-				d.clients[m[1]] = ev
+				d.addClient(m[1], ev)
 				d.addOut(model.Outbound{Kind: model.OutGRPC, Service: m[1], FromFunc: c.Func, Resolved: true, Evidence: ev})
 				continue
 			}
 		}
 		if m := pyStubRe.FindStringSubmatch(c.Name); m != nil && len(d.in.Protos[m[1]]) > 0 {
-			d.clients[m[1]] = ev
+			d.addClient(m[1], ev)
 			d.addOut(model.Outbound{Kind: model.OutGRPC, Service: m[1], FromFunc: c.Func, Resolved: true, Evidence: ev})
 			continue
+		}
+		if c.New && isJSPath(c.Path) {
+			if m := jsGrpcClientRe.FindStringSubmatch(c.Callee); m != nil && len(d.in.Protos[m[1]]) > 0 && !isGRPCInfra(m[1]) {
+				d.addClient(m[1], ev)
+				d.addOut(model.Outbound{Kind: model.OutGRPC, Service: m[1], FromFunc: c.Func, Resolved: true, Evidence: ev})
+				continue
+			}
 		}
 		// Go: a value of a catalogued SDK (S3, Redis, MongoDB, Stripe…),
 		// by the type the code declares.
@@ -1070,8 +1207,17 @@ func (d *detector) outbounds() {
 			if !strings.Contains(c.Callee, ".") || c.New {
 				continue
 			}
+			// In a repo of several programs, the call is of the program that
+			// creates the client.
+			if !d.clientRoots[svc][d.moduleRoot(c.Path)] || d.generated(c.Path) {
+				continue
+			}
 			for _, r := range rpcs {
-				if strings.EqualFold(c.Name, r.Name) && !strings.HasPrefix(c.Callee, "super.") {
+				name := c.Name
+				if strings.HasSuffix(c.Path, ".cs") {
+					name = strings.TrimSuffix(name, "Async") // the generated client has both
+				}
+				if strings.EqualFold(name, r.Name) && !strings.HasPrefix(c.Callee, "super.") {
 					// Skip the server implementation calling itself.
 					if f, ok := d.funcs[c.Func]; ok && strings.EqualFold(f.Name, r.Name) && strings.Contains(f.Path, "rpc") {
 						continue
@@ -1079,7 +1225,7 @@ func (d *detector) outbounds() {
 					if strings.HasSuffix(c.Path, ".go") && d.goNotStub(c, svc) {
 						continue
 					}
-					d.addOut(model.Outbound{Kind: model.OutGRPC, Service: svc, RPC: r.Name, FromFunc: c.Func, Resolved: true, Evidence: d.ev(c.Path, c.Line)})
+					d.addOut(model.Outbound{Kind: model.OutGRPC, Service: svc, RPC: r.Name, Host: d.grpcHost[svc], FromFunc: c.Func, Resolved: true, Evidence: d.ev(c.Path, c.Line)})
 				}
 			}
 		}
@@ -1181,7 +1327,7 @@ func (d *detector) httpCall(c model.Call, recv string) (model.Outbound, bool) {
 	}
 	// .NET HttpClient with a BaseAddress takes relative routes: «query»,
 	// «orders/{id}» are /query and /orders/{id} on that base.
-	if strings.HasSuffix(c.Path, ".cs") && csRelRouteRe.MatchString(u) {
+	if strings.HasSuffix(c.Path, ".cs") && !strings.HasPrefix(u, "${") && csRelRouteRe.MatchString(tmplRe.ReplaceAllString(u, "{x}")) {
 		u = "/" + u
 	}
 	host, path, base := SplitURL(u)

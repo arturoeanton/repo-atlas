@@ -44,14 +44,19 @@ func Stores(repos []model.RepoResult) []Store {
 	users := map[string]*StoreUser{}
 	var order []string
 	for _, r := range repos {
+		storeOf := StoreResolver(r)
 		for _, o := range r.Outbounds {
 			if o.Kind != model.OutDB || o.DB == "" || o.DB == "db" || sdk.CatOf(o.DB) == sdk.CatQueue {
 				continue
 			}
-			id := StoreNodeID(r, o.DB)
+			id := storeOf(o)
 			s := byID[id]
 			if s == nil {
-				s = &Store{ID: id, Kind: o.DB, Label: InfraLabel(o.DB), Name: StoreName(r, o.DB)}
+				name := StoreName(r, o.DB)
+				if _, n, ok := strings.Cut(strings.TrimPrefix(id, "infra:"), "/"); ok && !strings.HasPrefix(n, "@") {
+					name = n
+				}
+				s = &Store{ID: id, Kind: o.DB, Label: InfraLabel(o.DB), Name: name}
 				byID[id] = s
 				order = append(order, id)
 			}
@@ -162,6 +167,7 @@ func SharedData(repos []model.RepoResult, stores []Store) []model.Finding {
 	}
 	tables := map[string]map[string]*use{}
 	for _, r := range repos {
+		storeOf := StoreResolver(r)
 		for _, o := range r.Outbounds {
 			if o.Kind != model.OutDB || sdk.CatOf(o.DB) != sdk.CatSQL {
 				continue
@@ -173,7 +179,7 @@ func SharedData(repos []model.RepoResult, stores []Store) []model.Finding {
 				}
 				u := tables[k][r.Repo.Name]
 				if u == nil {
-					u = &use{store: StoreNodeID(r, o.DB)}
+					u = &use{store: storeOf(o)}
 					tables[k][r.Repo.Name] = u
 				}
 				if o.Access == "write" {

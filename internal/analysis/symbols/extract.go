@@ -17,10 +17,30 @@ import (
 // EnvRe matches reads of environment variables in the supported languages.
 var EnvRe = regexp.MustCompile(`(?:os\.Getenv|System\.getenv|Environment\.GetEnvironmentVariable|os\.getenv|os\.environ\.get|getenv)\(\s*["'@]?"?([A-Za-z0-9_]+)["']|os\.environ\[\s*["']([A-Za-z0-9_]+)["']\s*\]|(?:process\.env|import\.meta\.env)\.([A-Za-z0-9_]+)|process\.env\[\s*["']([A-Za-z0-9_]+)["']\s*\]`)
 
-// EnvKey returns the environment variable read in an expression, if any.
+// CfgRe matches reads of application settings: .NET configuration keys,
+// connection strings, the upper-case attributes of a settings object
+// (pydantic, Django), Flask's app.config and Node's config services.
+var CfgRe = regexp.MustCompile(`(?:[Cc]onfiguration|[Cc]onfig|_config|_configuration|[Ss]ettings)\s*\[\s*["']([A-Za-z0-9_:.\-]+)["']\s*\]` +
+	`|\.(?:GetRequiredValue|GetValue(?:<[^>]*>)?|GetRequiredSection|GetSection)\(\s*"([A-Za-z0-9_:.\-]+)"` +
+	`|\.(GetConnectionString\(\s*"[A-Za-z0-9_:.\-]+)"` +
+	`|\b(?:settings|config|cfg|conf|Config|Settings)\.([A-Z][A-Z0-9_]{2,})\b` +
+	`|\b(?:config|configService|ConfigService|env|environ)\.(?:get|getOrThrow|str|url)(?:<[^>]*>)?\(\s*["']([A-Za-z0-9_:.\-]+)["']`)
+
+// EnvKey returns the environment variable or setting read in an expression, if any.
 func EnvKey(text string) string {
 	m := EnvRe.FindStringSubmatch(text)
 	if m == nil {
+		if c := CfgRe.FindStringSubmatch(text); c != nil {
+			for i, g := range c[1:] {
+				if g == "" {
+					continue
+				}
+				if i == 2 { // GetConnectionString("name"
+					return "ConnectionStrings:" + g[strings.Index(g, `"`)+1:]
+				}
+				return g
+			}
+		}
 		return ""
 	}
 	for _, g := range m[1:] {
@@ -825,6 +845,47 @@ func (e *extractor) addClass(m match) {
 	}
 }
 
+var tmplStart = regexp.MustCompile("^(?:\\$@?\"|@\\$\"|`|f[\"'])")
+
+// templateOf renders an interpolated string or a concatenation as a
+// template: literal text plus ${name} for each variable part.
+func (e *extractor) templateOf(n *sitter.Node) (string, bool) {
+	a := e.arg(n)
+	var flat func(a model.Arg) (string, bool)
+	flat = func(a model.Arg) (string, bool) {
+		switch a.Kind {
+		case "string", "template":
+			return a.Value, true
+		case "ident":
+			return "${" + a.Value + "}", true
+		case "call", "other":
+			if k := EnvKey(a.Value); k != "" {
+				return "${env:" + k + "}", true
+			}
+			return "${?}", true
+		case "concat":
+			var sb strings.Builder
+			for _, p := range a.Parts {
+				v, ok := flat(p)
+				if !ok {
+					return "", false
+				}
+				sb.WriteString(v)
+			}
+			return sb.String(), true
+		}
+		return "", false
+	}
+	if a.Kind != "template" && a.Kind != "concat" {
+		return "", false
+	}
+	v, ok := flat(a)
+	if !ok || !strings.ContainsAny(v, "/:.") {
+		return "", false // not an address or a path: nothing to follow
+	}
+	return v, true
+}
+
 func (e *extractor) addConst(m match) {
 	n := m.node
 	name := e.text(m.subs["name"])
@@ -860,10 +921,14 @@ func (e *extractor) addConst(m match) {
 		return
 	}
 	c := model.Const{Name: name, Path: e.path, Line: line(n), Func: e.enclosingFunc(n.StartByte())}
-	if key := EnvKey(valText); key != "" {
+	if key := EnvKey(valText); key != "" && !strings.ContainsAny(strings.TrimSpace(valText), "\n") && len(valText) < 200 && !tmplStart.MatchString(strings.TrimSpace(valText)) {
 		c.Kind, c.Value = "env", key
 	} else if isString {
 		c.Kind, c.Value = "string", unquote(valText)
+	} else if v, ok := e.templateOf(val); ok {
+		// $"{baseUrl}items/{id}", `${API}/users`, base + "/x": the value
+		// with its variable parts as ${name}.
+		c.Kind, c.Value = "template", v
 	} else {
 		return
 	}

@@ -114,7 +114,14 @@ func TestAssemblies(t *testing.T) {
 			t.Errorf("asked the feed for a private package: %s", p)
 		}
 	}
-	if es, _ := os.ReadDir(filepath.Join(cache, "npgsql", "8.0.3")); len(es) != 2 { // the dll and .ok
+	// Only the assembly, the manifest and the marker are kept.
+	es, _ := os.ReadDir(filepath.Join(cache, "npgsql", "8.0.3"))
+	for _, e := range es {
+		if n := e.Name(); n != "Npgsql.dll" && n != ".ok" && n != nuspecName {
+			t.Errorf("cache holds %s", n)
+		}
+	}
+	if len(es) < 2 {
 		t.Errorf("cache holds %d entries", len(es))
 	}
 	n := len(asked)

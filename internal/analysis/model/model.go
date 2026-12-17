@@ -3,6 +3,8 @@
 // stored as JSON (versioned by repo and commit) and served to the UI as-is.
 package model
 
+import "strings"
+
 // Evidence points at the code that justifies a node, edge, step or finding.
 type Evidence struct {
 	Repo    string `json:"repo"`
@@ -45,19 +47,22 @@ type OwnerRule struct {
 
 // Inventory is stage 1: languages, manifests and deployment descriptors.
 type Inventory struct {
-	Languages   []LangStat  `json:"languages"`
-	TotalLines  int         `json:"total_lines"`
-	TotalFiles  int         `json:"total_files"`
-	Manifests   []string    `json:"manifests"`
-	Dockerfiles []string    `json:"dockerfiles"`
-	Compose     []string    `json:"compose"`
-	K8s         []string    `json:"k8s"`
-	Helm        []string    `json:"helm"`
-	Protos      []string    `json:"protos"`
-	OpenAPI     []string    `json:"openapi"`
-	CodeOwners  []OwnerRule `json:"codeowners"`
-	Frameworks  []string    `json:"frameworks"`
-	Runtime     string      `json:"runtime,omitempty"` // e.g. "Java 21", ".NET 8"
+	Languages   []LangStat `json:"languages"`
+	TotalLines  int        `json:"total_lines"`
+	TotalFiles  int        `json:"total_files"`
+	Manifests   []string   `json:"manifests"`
+	Dockerfiles []string   `json:"dockerfiles"`
+	Compose     []string   `json:"compose"`
+	K8s         []string   `json:"k8s"`
+	Helm        []string   `json:"helm"`
+	Protos      []string   `json:"protos"`
+	OpenAPI     []string   `json:"openapi"`
+	// Pages lists the directories that hold pages of a user interface
+	// (Razor, server templates, single-file components).
+	Pages      []string    `json:"pages,omitempty"`
+	CodeOwners []OwnerRule `json:"codeowners"`
+	Frameworks []string    `json:"frameworks"`
+	Runtime    string      `json:"runtime,omitempty"` // e.g. "Java 21", ".NET 8"
 }
 
 // Repo kinds detected in stage 2.
@@ -308,8 +313,33 @@ type InfraRef struct {
 	Evidence Evidence `json:"evidence"`
 }
 
+// DeclaredService is a program or a piece of infrastructure the repo's
+// deployment files declare: a service of a compose file, a workload of a
+// Kubernetes manifest, a resource of a .NET Aspire host.
+type DeclaredService struct {
+	Name string `json:"name"`
+	// Aliases are other names it answers to (the Kubernetes Services that
+	// select the workload).
+	Aliases []string `json:"aliases,omitempty"`
+	// Dir is the directory of its code in the repo, when the file says
+	// (build context, Dockerfile, project path).
+	Dir   string `json:"dir,omitempty"`
+	Image string `json:"image,omitempty"`
+	// Kind is set when it is infrastructure: postgres, redis, kafka…
+	Kind     string `json:"kind,omitempty"`
+	Database string `json:"database,omitempty"`
+	// Env holds the address-like settings it is started with.
+	Env map[string]string `json:"env,omitempty"`
+	// Refs are the declared services it references or depends on.
+	Refs     []string `json:"refs,omitempty"`
+	Source   string   `json:"source"` // compose | kubernetes | aspire
+	Evidence Evidence `json:"evidence"`
+}
+
 // Config is what the config files say: service names, env, infra.
 type Config struct {
+	// Services are the programs and infrastructure the deployment files declare.
+	Services     []DeclaredService `json:"services,omitempty"`
 	ServiceNames []string          `json:"service_names"`
 	Env          map[string]string `json:"env"`
 	EnvSource    map[string]string `json:"env_source,omitempty"`
@@ -484,9 +514,32 @@ type Deployable struct {
 	Entries map[string]int `json:"entries,omitempty"`
 	// Uses are the stores, brokers and external systems its code reaches;
 	// Calls, the hosts it calls over HTTP or gRPC.
-	Uses     []string `json:"uses,omitempty"`
-	Calls    []string `json:"calls,omitempty"`
+	Uses  []string `json:"uses,omitempty"`
+	Calls []string `json:"calls,omitempty"`
+	// Code lists the directories outside Dir whose code the unit is made of:
+	// the projects it references, the packages its main imports.
+	Code []string `json:"code,omitempty"`
+	// UI is set when it serves a user interface (a web framework, pages).
+	UI       bool     `json:"ui,omitempty"`
 	Evidence Evidence `json:"evidence"`
+}
+
+// Owns reports whether a file is part of the unit's code: under its
+// directory, or in one of the directories it is made of.
+func (d Deployable) Owns(file string) bool {
+	if d.Dir != "" && (file == d.Dir || strings.HasPrefix(file, d.Dir+"/")) {
+		return true
+	}
+	dir := ""
+	if i := strings.LastIndex(file, "/"); i >= 0 {
+		dir = file[:i]
+	}
+	for _, c := range d.Code {
+		if dir == c || (d.Lang != "go" && strings.HasPrefix(file, c+"/")) {
+			return true
+		}
+	}
+	return false
 }
 
 // Monorepo is stage 5.

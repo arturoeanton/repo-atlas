@@ -192,6 +192,34 @@ func StoreNodeID(r model.RepoResult, kind string) string {
 	return InfraNodeID(kind) + "/@" + r.Repo.Name
 }
 
+// StoreResolver returns the node of the store each db outbound of a repo
+// reaches. A repo that holds several programs, each with its own database
+// (the code names them: «catalogdb», «orderingdb»), gets a node per name;
+// otherwise every outbound of a kind goes to the repo's one store.
+func StoreResolver(r model.RepoResult) func(o model.Outbound) string {
+	names := map[string]map[string]bool{} // kind -> names the code gives
+	for _, o := range r.Outbounds {
+		if o.Kind == model.OutDB && o.Store != "" && !genericDBNames[strings.ToLower(o.Store)] {
+			if names[o.DB] == nil {
+				names[o.DB] = map[string]bool{}
+			}
+			names[o.DB][strings.ToLower(o.Store)] = true
+		}
+	}
+	byKind := map[string]string{}
+	return func(o model.Outbound) string {
+		if n := strings.ToLower(o.Store); len(names[o.DB]) >= 2 && names[o.DB][n] {
+			return InfraNodeID(o.DB) + "/" + n
+		}
+		id, ok := byKind[o.DB]
+		if !ok {
+			id = StoreNodeID(r, o.DB)
+			byKind[o.DB] = id
+		}
+		return id
+	}
+}
+
 // ExternalNodeID is the node id of a system outside the workspace.
 func ExternalNodeID(key string) string { return "ext:" + key }
 
@@ -389,6 +417,7 @@ func Build(repos []model.RepoResult) Topology {
 
 	for _, r := range repos {
 		from := RepoNodeID(r.Repo.Name)
+		storeOf := StoreResolver(r)
 		for _, o := range r.Outbounds {
 			switch o.Kind {
 			case model.OutHTTP:
@@ -500,7 +529,7 @@ func Build(repos []model.RepoResult) Topology {
 				}
 				t.Links[o.ID] = append(t.Links[o.ID], t.Consumers[o.Broker+"|"+o.Topic]...)
 			case model.OutDB:
-				sid := StoreNodeID(r, o.DB)
+				sid := storeOf(o)
 				infraUsed[strings.TrimPrefix(sid, "infra:")] = true
 				storeRepos[sid] = appendUniq(storeRepos[sid], r.Repo.Name)
 				proto := StoreProtocol(o.DB)

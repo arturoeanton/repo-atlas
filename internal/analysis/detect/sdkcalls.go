@@ -2,6 +2,7 @@ package detect
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/arturoeanton/repo-atlas/internal/analysis/gotypes"
@@ -420,8 +421,39 @@ var csKnownTypes = map[string]string{
 
 var (
 	camelWordRe  = regexp.MustCompile(`[A-Z][a-z0-9]+|[A-Z]+(?:[A-Z][a-z]|$)?`)
-	csPlumbingRe = regexp.MustCompile(`^(?:Create$|Dispose|Close|ToString|Equals|GetHashCode|ConfigureAwait|Build|With[A-Z]|Create(?:Sender|Processor|Receiver|SessionProcessor|Client)|Get(?:Database|Collection|Container|Server|Subscriber|\w*Client|\w*Reference|\w*Handle)$|As[A-Z]|Start(?:Processing|Async$)|Stop)`)
+	csPlumbingRe = regexp.MustCompile(`^(?:Create$|Append$|Prepend$|Dispose|Close|ToString|Equals|GetHashCode|ConfigureAwait|Build|With[A-Z]|Create(?:Sender|Processor|Receiver|SessionProcessor|Client)|Get(?:Database|Collection|Container|Server|Subscriber|\w*Client|\w*Reference|\w*Handle)$|As[A-Z]|Start(?:Processing|Async$)|Stop)`)
 )
+
+var (
+	csQueuePublishRe = regexp.MustCompile(`^(?:BasicPublish|Produce|SendMessages?|ScheduleMessages?|Publish|PublishMessage|SendBatch)$`)
+	csQueueConsumeRe = regexp.MustCompile(`^(?:BasicConsume|Subscribe|ReceiveMessages?|QueueBind)$`)
+	csQueueArgRe     = regexp.MustCompile(`(?i)^(exchange|routingKey|queue|topic|topicName|queueName|subject|queueOrTopicName)$`)
+)
+
+// csQueueNames reads the exchange, queue or topic a broker call names: its
+// named arguments first, else its first string.
+func (d *detector) csQueueNames(c model.Call) []string {
+	var out []string
+	add := func(a model.Arg) {
+		if v, ok := d.res.Arg(a, c.Func); ok && v != "" && !strings.ContainsAny(v, " {}") && !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	for _, a := range c.Args {
+		if csQueueArgRe.MatchString(a.Key) {
+			add(a)
+		}
+	}
+	if len(out) == 0 {
+		for _, a := range c.Args {
+			if a.Key == "" && (a.Kind == "string" || a.Kind == "ident") {
+				add(a)
+				break
+			}
+		}
+	}
+	return out
+}
 
 // csLib is the catalogued library a C# call's receiver belongs to. Roslyn
 // resolves the types of the runtime fully (System.Net.Mail.SmtpClient); a
@@ -494,6 +526,33 @@ func (d *detector) csSDKOut(c model.Call, recv string, ev model.Evidence) (handl
 		}
 		d.addOut(model.Outbound{Kind: model.OutDB, DB: lib.Kind, Method: c.Name, Access: access, FromFunc: c.Func, Resolved: true, Evidence: ev})
 		return true, lib
+	case sdk.CatQueue:
+		// The broker's own client, by its type: channel.BasicPublishAsync(
+		// exchange: "orders", …), producer.ProduceAsync("orders", …),
+		// sender.SendMessageAsync(…), channel.BasicConsumeAsync(queue: "q", …).
+		name := strings.TrimSuffix(c.Name, "Async")
+		pub, con := csQueuePublishRe.MatchString(name), csQueueConsumeRe.MatchString(name)
+		if !pub && !con {
+			return false, lib
+		}
+		if d.csBusFile(c.Path) {
+			return true, lib // the repo's bus: drawn message by message (csevents.go)
+		}
+		topics := d.csQueueNames(c)
+		if pub {
+			if len(topics) == 0 {
+				d.addOut(model.Outbound{Kind: model.OutProduce, Broker: lib.Kind, FromFunc: c.Func, Evidence: ev})
+			}
+			for _, t := range topics {
+				d.addOut(model.Outbound{Kind: model.OutProduce, Topic: t, Broker: lib.Kind, FromFunc: c.Func, Resolved: true, Evidence: ev})
+			}
+			return true, lib
+		}
+		for _, t := range topics {
+			h, hf := d.consumerHandler(c)
+			d.addEntry(model.Entry{Kind: model.EntryConsumer, Topic: t, Broker: lib.Kind, Handler: h, HandlerFunc: hf, Evidence: ev})
+		}
+		return len(topics) > 0, lib
 	case sdk.CatMail, sdk.CatAPI:
 		if csPlumbingRe.MatchString(c.Name) || sdkBuilderRe.MatchString(c.Name) {
 			return true, lib
