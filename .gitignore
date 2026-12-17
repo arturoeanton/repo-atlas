@@ -45,3 +45,6 @@ tools/csindex/obj/
 
 # Regression gate cache (cloned public repos, local baselines)
 .gate/
+
+# Compilador de TypeScript del analizador (make tsindex)
+tools/tsindex/node_modules/

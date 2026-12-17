@@ -68,12 +68,14 @@ export interface URLsAIStatus {
   gaps: number; calls: number; sample?: { repo: string; path: string; line: number; why: string }[]
   ai?: { provider: string; model?: string; generated_at: string; added: number; rejected: number }
 }
-export interface FlowStep { n: number; from: string; to: string; label: string; kind: 'call' | 'return' | 'event' | 'error'; handler?: string; confidence: string; evidence: Evidence }
+export interface FlowStep { n: number; from: string; to: string; label: string; kind: 'call' | 'return' | 'event' | 'error'; handler?: string; confidence: string; evidence: Evidence; from_fn?: string; to_fn?: string }
 export interface Flow {
   id: string; name: string; detected_name: string; entry_id: string; kind: string; trigger: string; repos: string[]; infra: string[]
   participants: Participant[]; steps: FlowStep[]; functions: Record<string, string[]>; confidence: string; critical: boolean
   method?: string; route?: string; repo?: string; framework?: string; handler?: string; group?: string; file?: string
   cross_repo?: boolean; internal?: boolean; external?: string[]; truncated?: boolean
+  /** the same flow class by class, when `steps` is service by service */
+  detail?: { participants: Participant[]; steps: FlowStep[] }
 }
 export interface FlowSummary {
   id: string; name: string; detected_name: string; ai_named: boolean; trigger: string; kind: string; repos: string[]; steps: number; critical: boolean; confidence: string

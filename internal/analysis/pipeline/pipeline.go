@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -35,6 +36,7 @@ import (
 	"github.com/arturoeanton/repo-atlas/internal/analysis/states"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/summary"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/symbols"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/tsindex"
 	"github.com/arturoeanton/repo-atlas/internal/graph"
 	"github.com/arturoeanton/repo-atlas/internal/metrics"
 )
@@ -283,9 +285,11 @@ func Finish(ctx context.Context, p *partial, protos detect.ProtoIndex, opts Opti
 			}
 		}
 	}
+	guard(&notes, name+": índice de TypeScript", func() { bindTS(tsIndex(ctx, name, p, &notes), &r.Facts) })
 	guard(&notes, name+": detección", func() {
 		d := detect.Run(detect.Input{Repo: name, Facts: r.Facts, Config: r.Config, Inv: r.Inventory, Protos: protos, Sources: p.sources, CS: cs})
 		r.Entries, r.Outbounds, r.StatusCodes, r.DBVia, r.Clients, r.Dispatches = d.Entries, d.Outbounds, d.StatusCodes, d.DBVia, d.Clients, d.Dispatches
+		r.ClientCalls = d.ClientCalls
 		r.Exits = d.Exits
 		r.Entries = detect.BindInlineHandlers(&r.Facts, r.Entries)
 	})
@@ -382,6 +386,98 @@ func csharpIndex(ctx context.Context, name string, p *partial, notes *[]string) 
 		return nil
 	}
 	return ix
+}
+
+// tsIndex runs the TypeScript compiler index on a repo with TypeScript or
+// JavaScript. nil when there is none, or the tool cannot run (the analysis
+// then follows names, and says so).
+func tsIndex(ctx context.Context, name string, p *partial, notes *[]string) *tsindex.Index {
+	n := 0
+	for path := range p.sources {
+		if isTSPath(path) {
+			n++
+		}
+	}
+	if n == 0 || os.Getenv("TSINDEX_DISABLED") == "1" {
+		return nil
+	}
+	tool, ok := tsindex.Find()
+	if !ok {
+		*notes = append(*notes, name+": sin el analizador de TypeScript (Node y el compilador): las llamadas de TypeScript/JavaScript se siguen por nombres y pueden fallar")
+		return nil
+	}
+	ix, err := tsindex.Run(ctx, tool, p.dir)
+	if err != nil {
+		*notes = append(*notes, name+": "+err.Error()+"; se usa el análisis por nombres")
+		return nil
+	}
+	if ix.Truncated {
+		*notes = append(*notes, name+": el índice de TypeScript es parcial (el repo supera el máximo de archivos o de llamadas)")
+	}
+	return ix
+}
+
+func isTSPath(p string) bool {
+	switch path.Ext(p) {
+	case ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs":
+		return true
+	}
+	return false
+}
+
+// bindTS writes on each call what the compiler bound it to: the function
+// of the repo, the interface whose implementations answer, or nothing of
+// the repo.
+func bindTS(ix *tsindex.Index, facts *model.Facts) {
+	if ix.Len() == 0 {
+		return
+	}
+	byPath := map[string][]model.Function{}
+	for _, f := range facts.Functions {
+		if isTSPath(f.Path) {
+			byPath[f.Path] = append(byPath[f.Path], f)
+		}
+	}
+	for i := range facts.Calls {
+		c := &facts.Calls[i]
+		if c.New || !isTSPath(c.Path) {
+			continue
+		}
+		b, ok := ix.Lookup(c.Path, c.Line, c.Name)
+		if !ok {
+			continue
+		}
+		if b.Ext || b.To == nil {
+			c.NotRepo = true
+			continue
+		}
+		if !b.To.Body {
+			if b.To.Owner != "" {
+				c.RecvType = b.To.Owner // an interface: its implementations answer
+			} else {
+				c.NotRepo = true // a parameter, a variable: a value, not a function of the repo
+			}
+			continue
+		}
+		if id := funcAt(byPath[b.To.Path], b.To.Name, b.To.Line); id != "" {
+			c.Target = id
+		}
+	}
+}
+
+// funcAt returns the function declared at a line: the innermost one of
+// that name that contains it, else the one that starts there.
+func funcAt(fns []model.Function, name string, line int) string {
+	best, span := "", 0
+	for _, f := range fns {
+		if line < f.Start || line > f.End || f.Name != name && f.Start != line {
+			continue
+		}
+		if s := f.End - f.Start; best == "" || s < span || s == span && f.Name == name {
+			best, span = f.ID, s
+		}
+	}
+	return best
 }
 
 // maxTestRefScan bounds testRefs (handlers × bytes of tests): a repo with

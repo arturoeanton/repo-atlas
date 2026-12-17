@@ -117,6 +117,13 @@ type Call struct {
 	// repo declares it (C# with the Roslyn index): «IOrderRepository» in
 	// «_orders.UnitOfWork.SaveEntitiesAsync()» is IUnitOfWork.
 	RecvType string `json:"recv_type,omitempty"`
+	// Target is the ID of the function of the repo the compiler binds the
+	// call to (TypeScript/JavaScript with the compiler index).
+	Target string `json:"target,omitempty"`
+	// NotRepo: the compiler binds the call to something that is not a
+	// function of the repo (a package, the language's library, a parameter):
+	// no name of the repo answers it.
+	NotRepo bool `json:"not_repo,omitempty"`
 	// Pos identifies the call inside its file (start byte + 1).
 	Pos int `json:"pos,omitempty"`
 	// Scope is the Pos of the call whose function-literal argument contains
@@ -412,6 +419,15 @@ type ConfigLink struct {
 // ExternalClient is a type from a package that the repo calls for data
 // (C#, resolved by Roslyn): what RepoAtlas used to draw, by the method
 // name alone, as SQL to a database.
+// ClientCall is one call made through a client of an external package: the
+// sequences draw it towards the repo the client reaches.
+type ClientCall struct {
+	Type     string   `json:"type"`   // IRepositoryClient
+	Method   string   `json:"method"` // QueryAsync
+	FromFunc string   `json:"from_func,omitempty"`
+	Evidence Evidence `json:"evidence"`
+}
+
 type ExternalClient struct {
 	Type string `json:"type"` // IRepositoryClient
 	// Namespace is where the type comes from when the files that use it
@@ -526,6 +542,8 @@ type RepoResult struct {
 	// data-access calls: «IRepositoryClient.QueryAsync(…)». The code does
 	// not say where they go; a workspace link (declared by a person) can.
 	Clients []ExternalClient `json:"clients,omitempty"`
+	// ClientCalls are the calls made through those clients, one by one.
+	ClientCalls []ClientCall `json:"client_calls,omitempty"`
 	// ConfigLinks are calls to other repos read from settings the code uses
 	// (recomputed with the workspace: graph.SuggestTargets).
 	ConfigLinks []ConfigLink `json:"config_links,omitempty"`

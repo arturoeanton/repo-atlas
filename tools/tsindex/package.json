@@ -1,0 +1,11 @@
+{
+  "name": "repoatlas-tsindex",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Índice de llamadas de TypeScript/JavaScript con el compilador: lee el código, nunca lo ejecuta.",
+  "type": "module",
+  "main": "index.mjs",
+  "dependencies": {
+    "typescript": "5.9.3"
+  }
+}

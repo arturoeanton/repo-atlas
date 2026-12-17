@@ -11,6 +11,8 @@ import { WorkspaceLayout } from '../components/WorkspaceLayout'
 import { shortPath } from '../lib'
 import { EndpointExplorer } from './sequence/EndpointExplorer'
 import { SequenceDiagram } from './sequence/SequenceDiagram'
+import { LEVELS, nativeLevel, project, remap, type Level } from './sequence/levels'
+import '../components/graph/graph.css'
 import { DiagramCard, LegendLine, Pill, SeverityBadge, SidePanel, SideLabel, confidenceColor } from './sequence/ui'
 
 const KIND_LABEL: Record<string, string> = { call: 'Llamada', return: 'Respuesta', event: 'Evento', error: 'Final de error' }
@@ -46,6 +48,15 @@ export default function SequencePage() {
   )
 }
 
+const LEVEL_KEY = 'repoatlas.sequence.level'
+
+function storedLevel(): Level | null {
+  try {
+    const v = localStorage.getItem(LEVEL_KEY)
+    return LEVELS.some((l) => l.value === v) ? (v as Level) : null
+  } catch { return null }
+}
+
 function flowSubtitle(flow: Flow): string {
   const parts = flow.participants ?? []
   const repos = flow.repos?.length || parts.filter((p) => p.kind === 'repo').length
@@ -66,9 +77,21 @@ interface BodyProps {
 
 function SequenceBody({ workspace, flowId, flows, flowsError, detail, loading, error, initialStep }: BodyProps) {
   const navigate = useNavigate()
-  const flow = detail?.flow
-  const findings = useMemo(() => detail?.findings ?? {}, [detail])
+  const analyzed = detail?.flow
+  // The level the reader chose stays for the next flows; a link to a step
+  // opens at the level the analysis numbers its steps in.
+  const [chosen, setChosen] = useState<Level | null>(() => (initialStep ? null : storedLevel()))
+  const level = chosen ?? (analyzed ? nativeLevel(analyzed) : 'class')
+  const view = useMemo(() => (analyzed ? project(analyzed, level) : null), [analyzed, level])
+  const flow = view?.flow
+  const findings = useMemo(() => (view ? remap(detail?.findings, view.origin) : {}), [detail, view])
+  const queries = useMemo(() => (view ? remap(detail?.queries, view.origin) : {}), [detail, view])
   const [picked, setPicked] = useState<number | null>(initialStep)
+  const pickLevel = (l: Level) => {
+    setChosen(l)
+    setPicked(null)
+    try { localStorage.setItem(LEVEL_KEY, l) } catch { /* private mode: the choice lasts this page */ }
+  }
   // Until the user picks one, focus the first step that has findings.
   const firstWithFindings = flow?.steps?.find((s) => (findings[String(s.n)]?.length ?? 0) > 0)?.n ?? null
   const selected = picked ?? firstWithFindings
@@ -97,7 +120,16 @@ function SequenceBody({ workspace, flowId, flows, flowsError, detail, loading, e
             <LegendLine color="#2F5BEA">Evento</LegendLine>
             {errorEnds > 0 && <LegendLine color="#B42318" dashed>Final de error</LegendLine>}
           </>}
-          toolbar={flow && <FlowMeta detail={detail!} />}>
+          toolbar={flow && <>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, padding: '10px 18px', borderBottom: '1px solid var(--border)', fontSize: 13, color: 'var(--text-2)' }}>
+              <span id="seq-level">Nivel</span>
+              <div className="gv-seg" role="group" aria-labelledby="seq-level">
+                {LEVELS.map((l) => <button key={l.value} type="button" aria-pressed={level === l.value} title={l.title} onClick={() => pickLevel(l.value)}>{l.label}</button>)}
+              </div>
+              {view?.same && <span>{level === 'method' ? 'Este flujo no tiene métodos identificados: se muestra por clases.' : 'Este análisis no guarda el detalle por clases de este flujo: vuelve a analizar para verlo.'}</span>}
+            </div>
+            <FlowMeta detail={detail!} />
+          </>}>
           {error ? <div className="error-box" style={{ margin: 16 }}>{error.message}</div>
             : !flow ? <div className="empty">{loading ? 'Cargando flujo…' : 'Selecciona un endpoint.'}</div>
             : steps.length === 0 ? <div className="empty">Este flujo no tiene pasos reconstruidos.</div>
@@ -108,7 +140,7 @@ function SequenceBody({ workspace, flowId, flows, flowsError, detail, loading, e
         {flow && steps.length > 0 && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 20, alignItems: 'flex-start' }}>
             <div style={{ flex: '999 1 420px', minWidth: 0 }}>
-              <StepPanel step={step} byId={byId} findings={step ? findings[String(step.n)] ?? [] : []} query={step ? detail?.queries?.[String(step.n)] : undefined} />
+              <StepPanel step={step} byId={byId} findings={step ? findings[String(step.n)] ?? [] : []} query={step ? queries[String(step.n)] : undefined} />
             </div>
             <SidePanel label="Evidencia por paso">
               <SideLabel id="evidence-label">Evidencia por paso</SideLabel>

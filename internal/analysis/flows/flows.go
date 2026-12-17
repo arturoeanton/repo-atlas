@@ -86,6 +86,17 @@ type Step struct {
 	Handler    string         `json:"handler,omitempty"`
 	Confidence string         `json:"confidence"`
 	Evidence   model.Evidence `json:"evidence"`
+	// FromFn and ToFn are the functions at each end, when they are code of
+	// the repo: the sequence can be read method by method.
+	FromFn string `json:"from_fn,omitempty"`
+	ToFn   string `json:"to_fn,omitempty"`
+}
+
+// Detail is a flow at the granularity of its components (classes), kept
+// when Steps were collapsed to one lifeline per repo.
+type Detail struct {
+	Participants []Participant `json:"participants"`
+	Steps        []Step        `json:"steps"`
 }
 
 // Flow is an ordered list of steps starting at an entry.
@@ -116,6 +127,9 @@ type Flow struct {
 	// Truncated: the flow had more internal calls than MaxInternalSteps;
 	// the ones past the cap (and what they call) are not shown.
 	Truncated bool `json:"truncated,omitempty"`
+	// Detail: the same flow class by class, when it crosses repos (Steps is
+	// then service by service).
+	Detail *Detail `json:"detail,omitempty"`
 }
 
 type index struct {
@@ -137,6 +151,10 @@ type index struct {
 	lines    map[string][]string                  // repo|path -> source lines (snippets)
 	consumer map[string]bool                      // repo|component keys that handle a consumer entry (broker evidence)
 	disp     map[string]map[string]model.Dispatch // repo -> func|line -> message handed to a dispatcher
+	// clientCalls: repo -> func|line -> the call made through a package
+	// client; clientTo: repo -> client type -> the repo it reaches.
+	clientCalls map[string]map[string]model.ClientCall
+	clientTo    map[string]map[string]string
 }
 
 func buildIndex(repos []model.RepoResult, topo graph.Topology) *index {
@@ -180,6 +198,23 @@ func buildIndex(repos []model.RepoResult, topo graph.Topology) *index {
 				ix.disp[name] = map[string]model.Dispatch{}
 			}
 			ix.disp[name][fmt.Sprintf("%s|%d", dp.FromFunc, dp.Line)] = dp
+		}
+		for _, c := range r.Clients {
+			if c.Target == "" || c.Target == name {
+				continue
+			}
+			if ix.clientTo == nil {
+				ix.clientTo, ix.clientCalls = map[string]map[string]string{}, map[string]map[string]model.ClientCall{}
+			}
+			if ix.clientTo[name] == nil {
+				ix.clientTo[name], ix.clientCalls[name] = map[string]string{}, map[string]model.ClientCall{}
+			}
+			ix.clientTo[name][c.Type] = c.Target
+		}
+		if ix.clientTo[name] != nil {
+			for _, cc := range r.ClientCalls {
+				ix.clientCalls[name][fmt.Sprintf("%s|%d", cc.FromFunc, cc.Evidence.Line)] = cc
+			}
 		}
 		for _, o := range r.Outbounds {
 			k := fmt.Sprintf("%s|%d", o.FromFunc, o.Evidence.Line)
@@ -248,6 +283,7 @@ func lastSeg(s string) string {
 type node struct {
 	step     Step
 	internal bool
+	self     bool // a call inside one class
 	forced   bool // kept even without significant children
 	kids     []*node
 }
@@ -262,8 +298,12 @@ type builder struct {
 	pending   []model.Entry
 	done      map[string]bool
 	funcs     map[string][]string
-	parts     map[string]Participant
-	order     [][2]string // (participant, function) in traversal order
+	// full: the steps with the calls that stay inside a class (nil when there are none).
+	full []Step
+	// fnComp and fnName: the component and the name of the function being walked.
+	fnComp, fnName string
+	parts          map[string]Participant
+	order          [][2]string // (participant, function) in traversal order
 }
 
 func newBuilder(ix *index) *builder {
@@ -277,6 +317,15 @@ func (b *builder) fill(s Step) Step {
 	}
 	if s.Evidence.Snippet == "" && s.Evidence.Path != "" {
 		s.Evidence.Snippet = b.ix.snippetAt(s.Evidence.Repo, s.Evidence.Path, s.Evidence.Line)
+	}
+	// The function being walked is at the end that is its component.
+	if b.fnName != "" {
+		if s.From == b.fnComp && s.FromFn == "" {
+			s.FromFn = b.fnName
+		}
+		if s.To == b.fnComp && s.ToFn == "" {
+			s.ToFn = b.fnName
+		}
 	}
 	return s
 }
@@ -316,10 +365,24 @@ func (b *builder) flatten() {
 		return v
 	}
 	seen := map[string]bool{}
-	internal := 0
+	internal, selfs := 0, 0
 	var emit func(n *node)
 	emit = func(n *node) {
 		for _, k := range n.kids {
+			if k.self {
+				// A call inside one class: not an arrow between classes, kept
+				// for the method-by-method reading (outside the cap).
+				if keep(k) {
+					key := k.step.From + ">" + k.step.Label
+					if !seen[key] && selfs < MaxInternalSteps {
+						seen[key] = true
+						selfs++
+						b.steps = append(b.steps, k.step)
+					}
+					emit(k)
+				}
+				continue
+			}
 			if k.internal {
 				if !keep(k) {
 					continue
@@ -345,6 +408,26 @@ func (b *builder) flatten() {
 	}
 	b.steps = nil
 	emit(b.root)
+	// b.full keeps the calls inside a class; b.steps is class to class.
+	b.full = b.steps
+	b.steps = nil
+	for _, s := range b.full {
+		if s.From != s.To {
+			b.steps = append(b.steps, s)
+		}
+	}
+	if len(b.steps) == len(b.full) {
+		b.full = nil
+	}
+}
+
+// pushSelf opens a call that stays inside one class.
+func (b *builder) pushSelf(s Step) *node {
+	n := &node{step: b.fill(s), internal: true, self: true}
+	b.cur.kids = append(b.cur.kids, n)
+	prev := b.cur
+	b.cur = n
+	return prev
 }
 
 func (b *builder) mark(participant, funcID string) {
@@ -415,6 +498,16 @@ type target struct {
 // resolveCall resolves an internal call: typed dispatch first (Go types,
 // field types and implementations), then the name heuristics.
 func (b *builder) resolveCall(repo string, c model.Call, cur model.Function) []target {
+	// The compiler's answer, when there is one, is final.
+	if c.NotRepo {
+		return nil
+	}
+	if c.Target != "" {
+		if f, ok := b.ix.funcs[repo][c.Target]; ok && f.ID != cur.ID {
+			return []target{{fn: f, conf: model.ConfHigh}}
+		}
+		return nil
+	}
 	if out := b.typedCall(repo, c, cur); len(out) > 0 {
 		return out
 	}
@@ -572,6 +665,9 @@ func (b *builder) walk(repo, funcID string, depth int) {
 	}
 	self := b.comp(repo, f)
 	b.mark(self, funcID)
+	prevComp, prevName := b.fnComp, b.fnName
+	b.fnComp, b.fnName = self, f.Name
+	defer func() { b.fnComp, b.fnName = prevComp, prevName }()
 	selfRepo := graph.RepoNodeID(repo)
 	calls := append([]model.Call(nil), b.ix.calls[repo][funcID]...)
 	sort.SliceStable(calls, func(i, j int) bool { return calls[i].Line < calls[j].Line })
@@ -585,7 +681,26 @@ func (b *builder) walk(repo, funcID string, depth int) {
 			tabled = tabled || o.Kind == model.OutDB && len(o.Tables) > 0
 		}
 	}
+	clientSeen := map[string]bool{}
 	for _, c := range calls {
+		// A call through the client of another service's package: the repo
+		// that client reaches (declared by a person or read from the code).
+		if cc, ok := b.ix.clientCalls[repo][fmt.Sprintf("%s|%d", funcID, c.Line)]; ok && cc.Method == c.Name {
+			if target := b.ix.clientTo[repo][cc.Type]; target != "" && b.ix.repos[target] != nil {
+				label := cc.Type + "." + cc.Method + "()"
+				if len(c.Args) > 0 && c.Args[0].Kind == "string" && c.Args[0].Value != "" && len(c.Args[0].Value) <= 60 {
+					label += " · " + c.Args[0].Value
+				}
+				if !clientSeen[label] {
+					clientSeen[label] = true
+					to := graph.RepoNodeID(target)
+					conf := b.ix.edgeConf[selfRepo+">"+to]
+					b.add(Step{From: self, To: to, Label: label, Kind: StepCall, Confidence: conf, Evidence: cc.Evidence})
+					b.add(Step{From: to, To: self, Label: "respuesta", Kind: StepReturn, Confidence: conf, Evidence: cc.Evidence})
+				}
+				continue
+			}
+		}
 		outs := b.ix.outs[repo][fmt.Sprintf("%s|%d", funcID, c.Line)]
 		if len(outs) == 1 && outs[0].Kind == model.OutDB && outs[0].SQL == "" && len(outs[0].Tables) == 0 && strings.EqualFold(outs[0].Method, c.Name) && b.implementedHere(repo, c, f) {
 			// "s.repo.Save()" named like data access but implemented in the
@@ -625,9 +740,9 @@ func (b *builder) walk(repo, funcID string, depth int) {
 						ret = successLabel(codes)
 					}
 					conf := b.ix.edgeConf[selfRepo+">"+graph.RepoNodeID(te.Repo)]
-					b.add(Step{From: self, To: to, Label: label, Kind: StepCall, Handler: te.Handler, Confidence: conf, Evidence: o.Evidence})
+					b.add(Step{From: self, To: to, Label: label, Kind: StepCall, Handler: te.Handler, ToFn: te.Handler, Confidence: conf, Evidence: o.Evidence})
 					b.walk(te.Repo, te.HandlerFunc, depth+1)
-					b.add(Step{From: to, To: self, Label: ret, Kind: StepReturn, Confidence: conf, Evidence: te.Evidence})
+					b.add(Step{From: to, To: self, Label: ret, Kind: StepReturn, FromFn: te.Handler, Confidence: conf, Evidence: te.Evidence})
 				case model.OutProduce:
 					topic := o.Topic
 					if topic == "" {
@@ -671,7 +786,7 @@ func (b *builder) walk(repo, funcID string, depth int) {
 					continue
 				}
 				to := b.comp(repo, h)
-				prev := b.push(Step{From: self, To: to, Label: callLabel(h) + " · " + shortType(dp.Message), Kind: StepCall, Confidence: dp.Confidence, Evidence: ev}, true)
+				prev := b.push(Step{From: self, To: to, Label: callLabel(h) + " · " + shortType(dp.Message), ToFn: h.Name, Kind: StepCall, Confidence: dp.Confidence, Evidence: ev}, true)
 				b.walk(repo, id, depth+1)
 				b.cur = prev
 			}
@@ -695,13 +810,17 @@ func (b *builder) walk(repo, funcID string, depth int) {
 				// hexagonal port): caller → port → adapter.
 				port := b.addComp(component{key: t.iface, label: t.iface, layer: LayerPort, repo: repo, lang: f.Lang})
 				outer := b.push(Step{From: self, To: port, Label: t.iface + "." + c.Name + "()", Kind: StepCall, Confidence: t.conf, Evidence: ev}, true)
-				b.push(Step{From: port, To: to, Label: callLabel(t.fn), Kind: StepCall, Confidence: t.conf, Evidence: model.Evidence{Repo: repo, Path: t.fn.Path, Line: t.fn.Start}}, true)
+				b.push(Step{From: port, To: to, Label: callLabel(t.fn), ToFn: t.fn.Name, Kind: StepCall, Confidence: t.conf, Evidence: model.Evidence{Repo: repo, Path: t.fn.Path, Line: t.fn.Start}}, true)
 				b.walk(repo, t.fn.ID, depth+1)
 				b.cur = outer
 			} else if to != self && !trivialTarget(c.Name, t.fn, len(b.ix.calls[repo][t.fn.ID])) && !b.visited[t.fn.ID] {
 				// Calls made by the handler itself and calls to another
 				// package/directory are always shown.
-				prev := b.push(Step{From: self, To: to, Label: callLabel(t.fn), Kind: StepCall, Confidence: t.conf, Evidence: ev}, (depth == 1 || path.Dir(t.fn.Path) != path.Dir(f.Path)) && !isConstructor(t.fn))
+				prev := b.push(Step{From: self, To: to, Label: callLabel(t.fn), ToFn: t.fn.Name, Kind: StepCall, Confidence: t.conf, Evidence: ev}, (depth == 1 || path.Dir(t.fn.Path) != path.Dir(f.Path)) && !isConstructor(t.fn))
+				b.walk(repo, t.fn.ID, depth+1)
+				b.cur = prev
+			} else if to == self && t.fn.ID != f.ID && !trivialTarget(c.Name, t.fn, len(b.ix.calls[repo][t.fn.ID])) && !b.visited[t.fn.ID] {
+				prev := b.pushSelf(Step{From: self, To: self, Label: callLabel(t.fn), ToFn: t.fn.Name, Kind: StepCall, Confidence: t.conf, Evidence: ev})
 				b.walk(repo, t.fn.ID, depth+1)
 				b.cur = prev
 			} else {
@@ -717,7 +836,7 @@ func (b *builder) walk(repo, funcID string, depth int) {
 					break
 				}
 				to := b.comp(repo, t.fn)
-				prev := b.push(Step{From: port, To: to, Label: "alt: " + callLabel(t.fn), Kind: StepCall, Confidence: model.ConfLow, Evidence: model.Evidence{Repo: repo, Path: t.fn.Path, Line: t.fn.Start}}, true)
+				prev := b.push(Step{From: port, To: to, Label: "alt: " + callLabel(t.fn), ToFn: t.fn.Name, Kind: StepCall, Confidence: model.ConfLow, Evidence: model.Evidence{Repo: repo, Path: t.fn.Path, Line: t.fn.Start}}, true)
 				b.walk(repo, t.fn.ID, depth+1)
 				b.cur = prev
 			}
@@ -812,7 +931,7 @@ func (b *builder) callbacks(repo string, c model.Call, f model.Function, self st
 		}
 		t := ts[0]
 		if to := b.comp(repo, t.fn); to != self {
-			prev := b.push(Step{From: self, To: to, Label: callLabel(t.fn), Kind: StepCall, Confidence: model.ConfMedium, Evidence: ev}, false)
+			prev := b.push(Step{From: self, To: to, Label: callLabel(t.fn), ToFn: t.fn.Name, Kind: StepCall, Confidence: model.ConfMedium, Evidence: ev}, false)
 			b.walk(repo, t.fn.ID, depth+1)
 			b.cur = prev
 		} else {
@@ -1158,6 +1277,19 @@ func buildFlow(ix *index, e model.Entry) built {
 	cross := len(touched) > 1
 	legacy = !ix.internal[e.ID] && (legacy || cross)
 	steps, funcs := b.steps, b.funcs
+	var detail []Step
+	full := b.full
+	if full == nil {
+		full = b.steps
+	}
+	if cross || b.full != nil {
+		// Class by class and with the calls inside each class: what the
+		// finer levels of the sequence read.
+		detail = append([]Step(nil), full...)
+		if len(detail) == 0 || detail[0].To != entryNode || detail[0].From == entryNode || detail[0].Kind == StepReturn {
+			detail = append(b.trigger(e, entryNode), detail...) // nobody of the workspace calls it: a client does
+		}
+	}
 	if cross {
 		steps, funcs = b.collapse()
 	} else {
@@ -1165,7 +1297,10 @@ func buildFlow(ix *index, e model.Entry) built {
 	}
 	// Error endings of an HTTP entry: the handler answers its caller with
 	// the code, under the branch the code is written in.
-	if e.Kind == model.EntryHTTP && len(steps) > 0 && steps[0].Kind == StepCall {
+	withExits := func(steps []Step) []Step {
+		if e.Kind != model.EntryHTTP || len(steps) == 0 || steps[0].Kind != StepCall {
+			return steps
+		}
 		exits := ix.repos[e.Repo].Exits[e.HandlerFunc]
 		if len(exits) > maxExits {
 			exits = exits[:maxExits]
@@ -1175,9 +1310,14 @@ func buildFlow(ix *index, e model.Entry) built {
 			if x.When != "" {
 				label += " · " + x.When
 			}
-			steps = append(steps, Step{From: steps[0].To, To: steps[0].From, Label: label, Kind: StepError, Confidence: model.ConfHigh,
+			steps = append(steps, Step{From: steps[0].To, To: steps[0].From, Label: label, Kind: StepError, Confidence: model.ConfHigh, FromFn: steps[0].ToFn,
 				Evidence: model.Evidence{Repo: e.Repo, Path: e.Evidence.Path, Line: x.Line, Snippet: ix.snippetAt(e.Repo, e.Evidence.Path, x.Line)}})
 		}
+		return steps
+	}
+	steps = withExits(steps)
+	if len(detail) > 0 {
+		detail = withExits(detail)
 	}
 	minConf := ""
 	for i := range steps {
@@ -1211,11 +1351,7 @@ func buildFlow(ix *index, e model.Entry) built {
 	}
 	seen := map[string]bool{}
 	repoSeen := map[string]bool{}
-	addP := func(id string) {
-		if seen[id] {
-			return
-		}
-		seen[id] = true
+	partOf := func(id string) Participant {
 		var p Participant
 		switch {
 		case strings.HasPrefix(id, "repo:") || strings.HasPrefix(id, "infra:"):
@@ -1232,6 +1368,28 @@ func buildFlow(ix *index, e model.Entry) built {
 		default:
 			p = b.parts[id]
 		}
+		return p
+	}
+	if len(detail) > 0 {
+		d := &Detail{Steps: detail}
+		in := map[string]bool{}
+		for i := range d.Steps {
+			d.Steps[i].N = i + 1
+			for _, id := range []string{d.Steps[i].From, d.Steps[i].To} {
+				if !in[id] {
+					in[id] = true
+					d.Participants = append(d.Participants, partOf(id))
+				}
+			}
+		}
+		fl.Detail = d
+	}
+	addP := func(id string) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		p := partOf(id)
 		fl.Participants = append(fl.Participants, p)
 		switch p.Kind {
 		case "infra":
@@ -1283,7 +1441,7 @@ func (b *builder) trigger(e model.Entry, entryNode string) []Step {
 	default:
 		return nil // consumers start at the broker
 	}
-	return []Step{{From: actor, To: entryNode, Label: label, Kind: StepCall, Handler: e.Handler, Confidence: model.ConfHigh, Evidence: e.Evidence}}
+	return []Step{{From: actor, To: entryNode, Label: label, Kind: StepCall, Handler: e.Handler, ToFn: e.Handler, Confidence: model.ConfHigh, Evidence: e.Evidence}}
 }
 
 // collapse maps component lifelines to their repo and drops the arrows that
