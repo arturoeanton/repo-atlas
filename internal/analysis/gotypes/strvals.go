@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -13,11 +14,28 @@ import (
 // goes to the host the code assigns to apiURL («apiURL:
 // "https://api.mercadopago.com"»): that assignment is what Strings reads.
 
-// strVal is a string literal or the name of a constant to look up.
+// strVal is a string literal, or where to look one up: a constant or local
+// (ident, in function key), a field of an own type, an environment variable.
+// suffix is what the code appends to it («base + "/api"»).
 type strVal struct {
-	lit   string
-	ident string
-	dir   string
+	lit    string
+	ident  string
+	dir    string
+	key    string // function the ident is a local of
+	typ    string // own type of a field reference «cfg.BaseURL»
+	field  string
+	env    string // os.Getenv("NAME"), getEnv("NAME", "default")
+	suffix string
+}
+
+// Value is a string the code gives to an expression. Env is set when it is
+// read from an environment variable: Lit is then the default the code
+// falls back to ("" when it has none).
+type Value struct {
+	Lit string
+	Env string
+	// Suffix is what the code appends to a value read from the environment.
+	Suffix string
 }
 
 type strIndex struct {
@@ -25,6 +43,9 @@ type strIndex struct {
 	fields map[string]map[string][]strVal // own type -> field -> values assigned
 	locals map[string]map[string][]strVal // path|func|recv -> local -> values assigned
 	rets   map[string][]strVal            // dir|recv|func -> values returned
+	params map[string][]string            // dir|recv|func -> parameter names
+	args   map[string][][]strVal          // dir|recv|func -> per parameter, the values calls pass
+	fnKey  map[string]string              // path|func|recv -> dir|recv|func
 }
 
 func strLit(e ast.Expr) (string, bool) {
@@ -36,15 +57,84 @@ func strLit(e ast.Expr) (string, bool) {
 	return "", false
 }
 
-func valOf(e ast.Expr, dir string) (strVal, bool) {
-	if s, ok := strLit(e); ok {
-		return strVal{lit: s}, true
-	}
-	if id, ok := e.(*ast.Ident); ok && id.Name != "nil" && id.Name != "_" {
-		return strVal{ident: id.Name, dir: dir}, true
+var envCallRe = regexp.MustCompile(`(?i)env|^GetString$|^MustGet`)
+var envNameRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.]{2,80}$`)
+
+// valCtx is where an expression is written.
+type valCtx struct {
+	dir, key string
+	own      map[string]string // local -> own type
+	vars     map[string]string // package var -> own type
+}
+
+// valOf reads what an expression says about a string: a literal, a name to
+// look up, a field of a value of this repo, an environment lookup, or one of
+// those with something appended (a + "/x", fmt.Sprintf("%s/x", a)).
+func valOf(e ast.Expr, c valCtx) (strVal, bool) {
+	switch x := e.(type) {
+	case *ast.ParenExpr:
+		return valOf(x.X, c)
+	case *ast.BasicLit:
+		if s, ok := strLit(x); ok {
+			return strVal{lit: s}, true
+		}
+	case *ast.Ident:
+		if x.Name != "nil" && x.Name != "_" {
+			return strVal{ident: x.Name, dir: c.dir, key: c.key}, true
+		}
+	case *ast.SelectorExpr:
+		if id, ok := x.X.(*ast.Ident); ok {
+			t := c.own[id.Name]
+			if t == "" {
+				t = c.vars[id.Name]
+			}
+			if t != "" {
+				return strVal{typ: t, field: x.Sel.Name}, true
+			}
+		}
+	case *ast.BinaryExpr:
+		if x.Op == token.ADD {
+			if v, ok := valOf(x.X, c); ok {
+				if s, ok := strLit(x.Y); ok {
+					v.suffix += s
+				} else {
+					v.suffix += "{}"
+				}
+				return v, true
+			}
+		}
+	case *ast.CallExpr:
+		name := ""
+		switch f := x.Fun.(type) {
+		case *ast.Ident:
+			name = f.Name
+		case *ast.SelectorExpr:
+			name = f.Sel.Name
+		}
+		if len(x.Args) == 0 {
+			return strVal{}, false
+		}
+		first, isLit := strLit(x.Args[0])
+		switch {
+		case name == "Sprintf" && isLit && strings.HasPrefix(first, "%s") && len(x.Args) >= 2:
+			if v, ok := valOf(x.Args[1], c); ok {
+				v.suffix += sprintfRest.ReplaceAllString(first[2:], "{}")
+				return v, true
+			}
+		case name == "TrimRight" || name == "TrimSuffix" || name == "TrimSpace":
+			return valOf(x.Args[0], c)
+		case isLit && envCallRe.MatchString(name) && envNameRe.MatchString(first):
+			v := strVal{env: first}
+			if len(x.Args) >= 2 {
+				v.lit, _ = strLit(x.Args[1])
+			}
+			return v, true
+		}
 	}
 	return strVal{}, false
 }
+
+var sprintfRest = regexp.MustCompile(`%[-+# 0-9.]*[a-zA-Z]`)
 
 func retKey(dir, recv, fn string) string { return dir + "|" + recv + "|" + fn }
 
@@ -52,11 +142,29 @@ func (g *Index) buildStrings(files []parsedFile) {
 	x := &g.str
 	x.consts, x.fields = map[string]map[string]string{}, map[string]map[string][]strVal{}
 	x.locals, x.rets = map[string]map[string][]strVal{}, map[string][]strVal{}
+	x.params, x.args, x.fnKey = map[string][]string{}, map[string][][]strVal{}, map[string]string{}
 	addField := func(typ, field string, v strVal) {
 		if x.fields[typ] == nil {
 			x.fields[typ] = map[string][]strVal{}
 		}
 		x.fields[typ][field] = append(x.fields[typ][field], v)
+	}
+	// What each function returns first: «cfg, err := config.Load()» makes
+	// cfg a *Config.
+	retType := map[string]string{}
+	for _, pf := range files {
+		dir := path.Dir(pf.path)
+		for _, decl := range pf.f.Decls {
+			if d, ok := decl.(*ast.FuncDecl); ok && d.Type.Results != nil && len(d.Type.Results.List) > 0 {
+				recv := ""
+				if d.Recv != nil && len(d.Recv.List) > 0 {
+					recv = baseType(d.Recv.List[0].Type)
+				}
+				if t := baseType(d.Type.Results.List[0].Type); t != "" && g.typeDir[t] != "" {
+					retType[retKey(dir, recv, d.Name.Name)] = t
+				}
+			}
+		}
 	}
 	for _, pf := range files {
 		dir := path.Dir(pf.path)
@@ -88,10 +196,123 @@ func (g *Index) buildStrings(files []parsedFile) {
 					recv = baseType(d.Recv.List[0].Type)
 				}
 				key := localKey(pf.path, d.Name.Name, recv)
-				own := g.locals[key]
+				own := map[string]string{}
+				for k, v := range g.locals[key] {
+					own[k] = v
+				}
+				callee := func(e ast.Expr) string {
+					c, ok := e.(*ast.CallExpr)
+					if !ok {
+						return ""
+					}
+					switch f := c.Fun.(type) {
+					case *ast.Ident:
+						return retKey(dir, "", f.Name)
+					case *ast.SelectorExpr:
+						if id, ok := f.X.(*ast.Ident); ok {
+							if t := own[id.Name]; t != "" && g.typeDir[t] != "" {
+								return retKey(g.typeDir[t], t, f.Sel.Name)
+							}
+							if imp := g.ext.imports[pf.path][id.Name]; imp != "" {
+								if od := g.ext.ownDir(imp); od != "" {
+									return retKey(od, "", f.Sel.Name)
+								}
+							}
+						}
+					}
+					return ""
+				}
+				// callees are the functions a call may run: the one it names,
+				// or the implementations of the interface method it calls
+				// («s.publisher.Publish(…)»).
+				callees := func(c *ast.CallExpr) []string {
+					if k := callee(c); k != "" && len(g.ifaces[strings.Split(k, "|")[1]]) == 0 {
+						return []string{k}
+					}
+					sel, ok := c.Fun.(*ast.SelectorExpr)
+					if !ok {
+						return nil
+					}
+					var chain []string
+					e := sel.X
+					for {
+						if s2, ok := e.(*ast.SelectorExpr); ok {
+							chain = append([]string{s2.Sel.Name}, chain...)
+							e = s2.X
+							continue
+						}
+						break
+					}
+					id, ok := e.(*ast.Ident)
+					if !ok {
+						return nil
+					}
+					t := own[id.Name]
+					for _, f := range chain {
+						if t == "" {
+							return nil
+						}
+						t = g.structs[t][f]
+					}
+					if t == "" {
+						return nil
+					}
+					if ms, ok := g.ifaces[t]; ok {
+						var out []string
+						for _, im := range g.implementers(t, ms) {
+							if g.methods[im][sel.Sel.Name] && len(out) < 4 {
+								out = append(out, retKey(g.typeDir[im], im, sel.Sel.Name))
+							}
+						}
+						return out
+					}
+					if g.typeDir[t] != "" {
+						return []string{retKey(g.typeDir[t], t, sel.Sel.Name)}
+					}
+					return nil
+				}
+				ast.Inspect(d.Body, func(n ast.Node) bool {
+					if a, ok := n.(*ast.AssignStmt); ok && len(a.Rhs) == 1 && len(a.Lhs) >= 1 {
+						if id, ok := a.Lhs[0].(*ast.Ident); ok && own[id.Name] == "" {
+							if t := retType[callee(a.Rhs[0])]; t != "" {
+								own[id.Name] = t
+							}
+						}
+					}
+					return true
+				})
 				loc := map[string][]strVal{}
+				ctx := valCtx{dir: dir, key: key, own: own, vars: g.vars[dir]}
+				rk := retKey(dir, recv, d.Name.Name)
+				x.fnKey[key] = rk
+				var names []string
+				for _, f := range d.Type.Params.List {
+					if len(f.Names) == 0 {
+						names = append(names, "_")
+					}
+					for _, n := range f.Names {
+						names = append(names, n.Name)
+					}
+				}
+				x.params[rk] = names
 				ast.Inspect(d.Body, func(n ast.Node) bool {
 					switch s := n.(type) {
+					case *ast.CallExpr: // f(a, b): what each parameter receives
+						if len(s.Args) == 0 || len(s.Args) > 12 {
+							break
+						}
+						for _, target := range callees(s) {
+							row := x.args[target]
+							for len(row) < len(s.Args) {
+								row = append(row, nil)
+							}
+							for i, a := range s.Args {
+								if v, ok := valOf(a, ctx); ok && len(row[i]) < 16 {
+									row[i] = append(row[i], v)
+								}
+							}
+							x.args[target] = row
+						}
 					case *ast.CompositeLit: // T{field: "…"}
 						typ := baseType(s.Type)
 						if typ == "" {
@@ -103,7 +324,7 @@ func (g *Index) buildStrings(files []parsedFile) {
 								continue
 							}
 							if k, ok := kv.Key.(*ast.Ident); ok {
-								if v, ok := valOf(kv.Value, dir); ok {
+								if v, ok := valOf(kv.Value, ctx); ok {
 									addField(typ, k.Name, v)
 								}
 							}
@@ -113,7 +334,7 @@ func (g *Index) buildStrings(files []parsedFile) {
 							if i >= len(s.Rhs) || len(s.Lhs) != len(s.Rhs) {
 								break
 							}
-							v, ok := valOf(s.Rhs[i], dir)
+							v, ok := valOf(s.Rhs[i], ctx)
 							if !ok {
 								continue
 							}
@@ -128,8 +349,8 @@ func (g *Index) buildStrings(files []parsedFile) {
 						}
 					case *ast.ReturnStmt:
 						if len(s.Results) > 0 {
-							if v, ok := valOf(s.Results[0], dir); ok {
-								x.rets[retKey(dir, recv, d.Name.Name)] = append(x.rets[retKey(dir, recv, d.Name.Name)], v)
+							if v, ok := valOf(s.Results[0], ctx); ok {
+								x.rets[rk] = append(x.rets[rk], v)
 							}
 						}
 					}
@@ -143,22 +364,60 @@ func (g *Index) buildStrings(files []parsedFile) {
 	}
 }
 
-// resolveVals turns values into literals: constants are looked up, locals of
-// the same function are followed once.
-func (g *Index) resolveVals(vs []strVal, key string, seen map[string]bool) []string {
-	var out []string
+// resolveVals turns values into what the code says they are: constants are
+// looked up, locals and parameters followed to what is assigned or passed
+// to them, fields to what the code stores in them.
+func (g *Index) resolveVals(vs []strVal, key string, seen map[string]bool) []Value {
+	var out []Value
+	emit := func(v strVal, rs []Value) {
+		for _, r := range rs {
+			switch {
+			case r.Env != "":
+				r.Suffix += v.suffix
+				out = append(out, r)
+			case r.Lit != "":
+				r.Lit += v.suffix
+				out = append(out, r)
+			}
+		}
+	}
 	for _, v := range vs {
-		if v.ident == "" {
-			out = append(out, v.lit)
-			continue
+		if len(seen) > 64 || len(out) > 32 {
+			break
 		}
-		if c, ok := g.str.consts[v.dir][v.ident]; ok {
-			out = append(out, c)
-			continue
-		}
-		if key != "" && !seen[v.ident] {
-			seen[v.ident] = true
-			out = append(out, g.resolveVals(g.str.locals[key][v.ident], key, seen)...)
+		switch {
+		case v.env != "":
+			out = append(out, Value{Lit: v.lit, Env: v.env, Suffix: v.suffix})
+		case v.typ != "":
+			id := "f:" + v.typ + "." + v.field
+			if !seen[id] {
+				seen[id] = true
+				emit(v, g.resolveVals(g.str.fields[v.typ][v.field], "", seen))
+			}
+		case v.ident == "":
+			out = append(out, Value{Lit: v.lit + v.suffix})
+		default:
+			if c, ok := g.str.consts[v.dir][v.ident]; ok {
+				out = append(out, Value{Lit: c + v.suffix})
+				continue
+			}
+			k := v.key
+			if k == "" {
+				k = key
+			}
+			id := "l:" + k + "." + v.ident
+			if k == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			emit(v, g.resolveVals(g.str.locals[k][v.ident], k, seen))
+			// a parameter: what the calls of the function pass to it
+			rk := g.str.fnKey[k]
+			for i, n := range g.str.params[rk] {
+				if n == v.ident && i < len(g.str.args[rk]) {
+					emit(v, g.resolveVals(g.str.args[rk][i], "", seen))
+				}
+			}
 		}
 	}
 	return out
@@ -167,8 +426,21 @@ func (g *Index) resolveVals(vs []strVal, key string, seen map[string]bool) []str
 // Strings lists the string literals the code assigns to the expression expr
 // («baseURL», «s.apiURL», «c.base()») read in function fn (receiver type
 // recv) of file p. Empty when the value comes from outside the code
-// (configuration, a parameter).
+// (configuration, a parameter no call of this repo fills).
 func (g *Index) Strings(p, fn, recv, expr string) []string {
+	var out []string
+	for _, v := range g.Values(p, fn, recv, expr) {
+		if v.Env == "" {
+			out = append(out, v.Lit)
+		}
+	}
+	return out
+}
+
+// Values is Strings with the values read from the environment too
+// («getEnv("OLLAMA_BASE_URL", "https://ollama.com")»): the variable's name
+// and the default the code gives it.
+func (g *Index) Values(p, fn, recv, expr string) []Value {
 	if g == nil {
 		return nil
 	}
@@ -184,24 +456,18 @@ func (g *Index) Strings(p, fn, recv, expr string) []string {
 	last := parts[len(parts)-1]
 	if len(parts) == 1 {
 		if call {
-			return g.resolveVals(g.str.rets[retKey(dir, "", last)], "", nil)
+			return g.resolveVals(g.str.rets[retKey(dir, "", last)], "", map[string]bool{})
 		}
-		if vs := g.resolveVals(g.str.locals[key][last], key, map[string]bool{last: true}); len(vs) > 0 {
-			return vs
-		}
-		if c, ok := g.str.consts[dir][last]; ok {
-			return []string{c}
-		}
-		return nil
+		return g.resolveVals([]strVal{{ident: last, dir: dir, key: key}}, key, map[string]bool{})
 	}
 	// pkg.Const of another package of this repo
 	if imp := g.ext.imports[p][parts[0]]; imp != "" && len(parts) == 2 && g.locals[key][parts[0]] == "" {
 		if d := g.ext.ownDir(imp); d != "" {
 			if call {
-				return g.resolveVals(g.str.rets[retKey(d, "", last)], "", nil)
+				return g.resolveVals(g.str.rets[retKey(d, "", last)], "", map[string]bool{})
 			}
 			if c, ok := g.str.consts[d][last]; ok {
-				return []string{c}
+				return []Value{{Lit: c}}
 			}
 		}
 		return nil
@@ -220,7 +486,7 @@ func (g *Index) Strings(p, fn, recv, expr string) []string {
 		return nil
 	}
 	if call {
-		return g.resolveVals(g.str.rets[retKey(g.typeDir[t], t, last)], "", nil)
+		return g.resolveVals(g.str.rets[retKey(g.typeDir[t], t, last)], "", map[string]bool{})
 	}
-	return g.resolveVals(g.str.fields[t][last], "", nil)
+	return g.resolveVals(g.str.fields[t][last], "", map[string]bool{})
 }

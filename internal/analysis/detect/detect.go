@@ -49,21 +49,23 @@ type detector struct {
 	byName    map[string][]model.Function
 	out       Result
 	seenEntry map[string]bool
-	seenOut   map[string]bool
-	clients   map[string]model.Evidence // gRPC service -> client creation
-	cs        csClients                 // C# package clients (Roslyn)
-	frontend  bool
-	px        *prefixIndex
-	db        *dbIndex
-	brokers   map[string]map[string]bool // path -> brokers imported
-	celery    map[string]string          // task function -> task name
-	bullQ     map[string]string          // path|var -> BullMQ queue name
-	goix      *goIndex
-	gt        *gotypes.Index           // Go declarations, built on first use
-	callsAt   map[string][]*model.Call // path|pos -> calls (chains share a pos)
-	annByFunc map[string][]model.Annotation
-	usedIDs   map[string]bool
-	lines     map[string][]string // path -> source lines (snippets)
+	// namedConsumers: see flushNamedConsumers.
+	namedConsumers []model.Entry
+	seenOut        map[string]bool
+	clients        map[string]model.Evidence // gRPC service -> client creation
+	cs             csClients                 // C# package clients (Roslyn)
+	frontend       bool
+	px             *prefixIndex
+	db             *dbIndex
+	brokers        map[string]map[string]bool // path -> brokers imported
+	celery         map[string]string          // task function -> task name
+	bullQ          map[string]string          // path|var -> BullMQ queue name
+	goix           *goIndex
+	gt             *gotypes.Index           // Go declarations, built on first use
+	callsAt        map[string][]*model.Call // path|pos -> calls (chains share a pos)
+	annByFunc      map[string][]model.Annotation
+	usedIDs        map[string]bool
+	lines          map[string][]string // path -> source lines (snippets)
 	// classes by name and by base (inherited routes), built on first use
 	classByName map[string][]model.Class
 	subclasses  map[string][]model.Class
@@ -101,6 +103,7 @@ func Run(in Input) Result {
 	d.callEntries()
 	d.aspnetConventional()
 	d.massTransitConsumers()
+	d.flushNamedConsumers()
 	d.backgroundJobs()
 	d.grpcServers()
 	d.nextRoutes()
@@ -948,6 +951,7 @@ func (d *detector) outbounds() {
 		// Go: a value of a catalogued SDK (S3, Redis, MongoDB, Stripe…),
 		// by the type the code declares.
 		handled, lib := d.goSDKOut(c, recv, ev)
+		d.goMethodValues(c, ev)
 		if handled {
 			continue
 		}
@@ -1066,6 +1070,9 @@ func (d *detector) outbounds() {
 					if f, ok := d.funcs[c.Func]; ok && strings.EqualFold(f.Name, r.Name) && strings.Contains(f.Path, "rpc") {
 						continue
 					}
+					if strings.HasSuffix(c.Path, ".go") && d.goNotStub(c, svc) {
+						continue
+					}
 					d.addOut(model.Outbound{Kind: model.OutGRPC, Service: svc, RPC: r.Name, FromFunc: c.Func, Resolved: true, Evidence: d.ev(c.Path, c.Line)})
 				}
 			}
@@ -1178,6 +1185,8 @@ func (d *detector) httpCall(c model.Call, recv string) (model.Outbound, bool) {
 		if full, found := d.goURL(c, *urlArg); found {
 			u, ok = full, true
 			host, path, base = SplitURL(u)
+		} else if strings.HasPrefix(full, "${") && base == "" {
+			_, path, base = SplitURL(full) // the variable that holds the base
 		}
 	}
 	if host == "" && path == "" && base == "" || jq && host == "" && strings.Trim(path, "/") == "" {
@@ -1325,4 +1334,30 @@ func (d *detector) localDBWrappers(repoDB string) func(model.Call) string {
 		}
 		return ""
 	}
+}
+
+// goNotStub reports whether the declared type of a Go call's receiver shows
+// it is not the gRPC client of svc: a type of this repo that implements the
+// method itself (a service with a method named like the RPC), or a value of
+// another package's type. Unknown types are not ruled out.
+func (d *detector) goNotStub(c model.Call, svc string) bool {
+	if d.gt == nil {
+		d.gt = gotypes.Build(d.in.Sources)
+	}
+	fn := d.funcs[c.Func]
+	stub := func(t string) bool {
+		return strings.EqualFold(t, svc+"Client") || strings.EqualFold(t, svc+"ServiceClient")
+	}
+	if ts := d.gt.Resolve(c.Path, fn.Name, fn.Class, c.Callee); len(ts) > 0 {
+		for _, t := range ts {
+			if stub(t.Type) || stub(t.Iface) {
+				return false
+			}
+		}
+		return true
+	}
+	if e, ok := d.gt.ExtType(c.Path, fn.Name, fn.Class, c.Callee); ok && e.Type != "" {
+		return !stub(e.Type)
+	}
+	return false
 }

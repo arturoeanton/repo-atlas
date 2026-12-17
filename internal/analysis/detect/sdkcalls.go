@@ -110,6 +110,25 @@ func (d *detector) goSDKOut(c model.Call, recv string, ev model.Evidence) (handl
 		}
 		return false, lib
 	case sdk.CatQueue:
+		// The value is a client of a broker by its declared type, whatever
+		// the variable is called: the rules by name go first (they know
+		// each library's way of naming the topic), then the method alone.
+		if pkgCall || d.messagingOut(c, recv, ev) {
+			return !pkgCall, lib
+		}
+		if goPublishNames[c.Name] {
+			ts := d.topics(c)
+			if len(ts) == 0 {
+				ts = d.goNamed(c)
+			}
+			if len(ts) == 0 {
+				ts = []string{""} // the code publishes; the name is not in it
+			}
+			for _, t := range ts {
+				d.addOut(model.Outbound{Kind: model.OutProduce, Topic: t, Broker: lib.Kind, FromFunc: c.Func, Resolved: t != "", Evidence: ev})
+			}
+			return true, lib
+		}
 		return false, lib
 	case sdk.CatDoc, sdk.CatKV, sdk.CatSearch, sdk.CatStorage:
 		if pkgCall {
@@ -118,6 +137,19 @@ func (d *detector) goSDKOut(c model.Call, recv string, ev model.Evidence) (handl
 			// in a library this repo only imports.
 			if sdkConnectRe.MatchString(c.Name) && !strings.Contains(c.Callee, "(") {
 				d.addOut(model.Outbound{Kind: model.OutDB, DB: lib.Kind, Method: "connect", FromFunc: c.Func, Resolved: true, Evidence: ev})
+			}
+			return true, lib
+		}
+		// The names the code gives: the database, the collection, the bucket.
+		switch {
+		case c.Name == "Database" && lib.Cat == sdk.CatDoc:
+			if n := d.goNameArg(c); n != "" {
+				d.addOut(model.Outbound{Kind: model.OutDB, DB: lib.Kind, Method: "connect", Store: n, FromFunc: c.Func, Resolved: true, Evidence: ev})
+			}
+			return true, lib
+		case (c.Name == "Collection" || c.Name == "NewContainer") && lib.Cat == sdk.CatDoc:
+			if n := d.goNameArg(c); n != "" {
+				d.addOut(model.Outbound{Kind: model.OutDB, DB: lib.Kind, Method: c.Name, Tables: []string{n}, Access: "read", FromFunc: c.Func, Resolved: true, Evidence: ev})
 			}
 			return true, lib
 		}
@@ -131,7 +163,11 @@ func (d *detector) goSDKOut(c model.Call, recv string, ev model.Evidence) (handl
 		if sdkWriteRe.MatchString(c.Name) {
 			access = "write"
 		}
-		d.addOut(model.Outbound{Kind: model.OutDB, DB: lib.Kind, Method: c.Name, Access: access, FromFunc: c.Func, Resolved: true, Evidence: ev})
+		o := model.Outbound{Kind: model.OutDB, DB: lib.Kind, Method: c.Name, Access: access, FromFunc: c.Func, Resolved: true, Evidence: ev}
+		if lib.Cat == sdk.CatStorage {
+			o.Store = d.goBucket(c)
+		}
+		d.addOut(o)
 		return true, lib
 	case sdk.CatMail, sdk.CatAPI:
 		if sdkPlumbing[c.Name] || sdkCtorRe.MatchString(c.Name) || sdkBuilderRe.MatchString(c.Name) || sdkHelperPkg(d.gt.Import(c.Path, rootOf(c.Callee))) {
@@ -141,6 +177,112 @@ func (d *detector) goSDKOut(c model.Call, recv string, ev model.Evidence) (handl
 		return true, lib
 	}
 	return false, lib
+}
+
+var (
+	bucketFieldRe = regexp.MustCompile(`\b(?:Bucket|BucketName|Container|ContainerName)\s*:\s*(?:\w+\.(?:String|ToPtr|Ptr)\()?\s*(?:"([^"]+)"|([A-Za-z_][\w.]*))`)
+	storeNameRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{1,100}$`)
+)
+
+// goValueName is the single name a Go expression holds: what the code
+// assigns to it, or the value the repo's configuration (else the code's
+// default) gives the environment variable it is read from.
+func (d *detector) goValueName(c model.Call, expr string) string {
+	if d.gt == nil {
+		d.gt = gotypes.Build(d.in.Sources)
+	}
+	fn := d.funcs[c.Func]
+	name := ""
+	for _, v := range d.gt.Values(c.Path, fn.Name, fn.Class, expr) {
+		t := v.Lit
+		if v.Env != "" {
+			if cv := strings.Trim(strings.TrimSpace(d.in.Config.Env[v.Env]), `"'`); cv != "" {
+				t = cv
+			}
+			t += v.Suffix
+		}
+		if !storeNameRe.MatchString(t) {
+			continue
+		}
+		if name != "" && name != t {
+			return ""
+		}
+		name = t
+	}
+	return name
+}
+
+// goNameArg is the name passed as the first argument of «Database(name)» or
+// «Collection(name)».
+func (d *detector) goNameArg(c model.Call) string {
+	if len(c.Args) == 0 {
+		return ""
+	}
+	a := c.Args[0]
+	if a.Kind == "string" {
+		if v, ok := d.res.Arg(a, c.Func); ok && storeNameRe.MatchString(v) {
+			return v
+		}
+		return ""
+	}
+	if identRe.MatchString(a.Value) {
+		return d.goValueName(c, a.Value)
+	}
+	return ""
+}
+
+// goBucket is the bucket or container an object-storage call names in its
+// input («&s3.PutObjectInput{Bucket: aws.String(cfg.Bucket)}»).
+func (d *detector) goBucket(c model.Call) string {
+	for _, a := range c.Args {
+		m := bucketFieldRe.FindStringSubmatch(a.Value)
+		if m == nil {
+			continue
+		}
+		if m[1] != "" {
+			return m[1]
+		}
+		return d.goValueName(c, m[2])
+	}
+	return ""
+}
+
+// goPublishNames are the methods that send a message in the Go clients of
+// the catalog's brokers (kafka-go, sarama, confluent, amqp091, NATS,
+// Pub/Sub, SQS, SNS, Service Bus, MQTT).
+var goPublishNames = map[string]bool{"WriteMessages": true, "SendMessage": true, "SendMessages": true, "SendMessageBatch": true, "Produce": true,
+	"Publish": true, "PublishWithContext": true, "PublishMsg": true, "PublishAsync": true, "PublishBatch": true, "Request": true, "RequestWithContext": true}
+
+// goMethodValues records the SDK operations a call hands over as values:
+// «vm.Set("redis_hset", redisClient.HSet)» gives the script engine the
+// service's Redis client, so whatever runs there reaches Redis through this
+// service. Only a method of a value whose declared type is an SDK client
+// counts («redisClient» is a *redis.Client), never a field of a result.
+func (d *detector) goMethodValues(c model.Call, ev model.Evidence) {
+	if !strings.HasSuffix(c.Path, ".go") {
+		return
+	}
+	for _, a := range c.Args {
+		if a.Kind != "ident" || !identRe.MatchString(a.Value) || strings.Count(a.Value, ".") == 0 {
+			continue
+		}
+		name := lastSeg(a.Value)
+		if name == "" || name[0] < 'A' || name[0] > 'Z' || sdkPlumbing[name] {
+			continue
+		}
+		if d.gt == nil {
+			d.gt = gotypes.Build(d.in.Sources)
+		}
+		fn := d.funcs[c.Func]
+		e, ok := d.gt.ExtType(c.Path, fn.Name, fn.Class, a.Value)
+		if !ok || e.Type == "" {
+			continue
+		}
+		if lib, ok := sdk.Lookup(e.Pkg); !ok || !lib.Store() {
+			continue
+		}
+		d.goSDKOut(model.Call{Path: c.Path, Line: c.Line, Func: c.Func, Callee: a.Value, Name: name}, receiverOf(a.Value), ev)
+	}
 }
 
 // sdkOp names an SDK call the way the code writes it, without the variable:
@@ -227,8 +369,21 @@ func (d *detector) goURL(c model.Call, arg model.Arg) (string, bool) {
 		d.gt = gotypes.Build(d.in.Sources)
 	}
 	fn := d.funcs[c.Func]
-	base, host := "", ""
-	for _, v := range d.gt.Strings(c.Path, fn.Name, fn.Class, baseExpr) {
+	base, host, envRef := "", "", ""
+	for _, val := range d.gt.Values(c.Path, fn.Name, fn.Class, baseExpr) {
+		v := val.Lit
+		if val.Env != "" {
+			// Read from the environment: the value the repo's own
+			// configuration gives the variable (.env.example, compose,
+			// appsettings), else the default the code falls back to.
+			if cv := strings.Trim(strings.TrimSpace(d.in.Config.Env[val.Env]), `"'`); strings.Contains(cv, "://") {
+				v = cv
+			}
+			if envRef == "" {
+				envRef = "${" + val.Env + "}" + val.Suffix
+			}
+			v = strings.TrimSuffix(v, "/") + val.Suffix
+		}
 		h, _, _ := SplitURL(v)
 		if h == "" || !strings.Contains(v, "://") {
 			continue
@@ -241,6 +396,9 @@ func (d *detector) goURL(c model.Call, arg model.Arg) (string, bool) {
 		}
 	}
 	if host == "" {
+		if envRef != "" {
+			return envRef + rest, false // at least the variable that holds it
+		}
 		return "", false
 	}
 	if rest != "" && !strings.HasPrefix(rest, "/") && !strings.HasSuffix(base, "/") {
