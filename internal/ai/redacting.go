@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/arturoeanton/repo-atlas/internal/redact"
@@ -60,7 +61,15 @@ func withRedaction(p Provider) Provider {
 var childSecretEnv = []string{"APP_SECRET_KEY", "APP_SECRET_KEY_PREVIOUS", "DATABASE_URL", "GITHUB_TOKEN", "GH_TOKEN",
 	"GITHUB_CLIENT_SECRET", "GITHUB_CLIENT_ID", "ANTHROPIC_API_KEY", "OLLAMA_API_KEY", "OPENAI_API_KEY", "AGY_BRIDGE_TOKEN", "PGPASSWORD", "PGPASSFILE", "PGUSER", "PGHOST", "PGDATABASE"}
 
-// childEnv is os.Environ() without childSecretEnv.
+// A variable that carries a connection is a secret whatever it is called
+// (TEST_DATABASE_URL, REPORTING_DSN): by its name, or by a value that is a
+// URL with credentials in it.
+var (
+	connEnvNameRe  = regexp.MustCompile(`(?i)(DATABASE|DB|POSTGRES|PG|MYSQL|MONGO\w*|REDIS|AMQP|RABBIT\w*)_?(URL|URI|DSN)$|_DSN$|CONNECTION_?STRING`)
+	connEnvValueRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.\-]*://[^/\s:@]*:[^/\s@]*@`)
+)
+
+// childEnv is os.Environ() without childSecretEnv and without connections.
 func childEnv() []string {
 	drop := map[string]bool{}
 	for _, k := range childSecretEnv {
@@ -68,8 +77,8 @@ func childEnv() []string {
 	}
 	var out []string
 	for _, kv := range os.Environ() {
-		k, _, _ := strings.Cut(kv, "=")
-		if !drop[k] {
+		k, v, _ := strings.Cut(kv, "=")
+		if !drop[k] && !connEnvNameRe.MatchString(k) && !connEnvValueRe.MatchString(v) {
 			out = append(out, kv)
 		}
 	}
