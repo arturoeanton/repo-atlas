@@ -172,6 +172,7 @@ func Run(in Input) Result {
 	d.csContainers()
 	d.csClientHosts()
 	d.declaredEnv()
+	d.hostOrigins()
 	d.goMessages()
 	d.statusCodes()
 	sort.SliceStable(d.out.Entries, func(i, j int) bool {

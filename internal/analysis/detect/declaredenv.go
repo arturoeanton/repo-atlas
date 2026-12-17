@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/arturoeanton/repo-atlas/internal/analysis/model"
@@ -51,6 +52,38 @@ func (d *detector) declaredValue(file, key string) string {
 		}
 	}
 	return ""
+}
+
+// hostOrigins marks the calls whose host is the fallback of a variable no
+// configuration sets: the code says where it would go by default, not where
+// it goes once deployed.
+func (d *detector) hostOrigins() {
+	if len(d.res.Defaults) == 0 {
+		return
+	}
+	byHost := map[string]string{}
+	vals := make([]string, 0, len(d.res.Defaults))
+	for v := range d.res.Defaults {
+		vals = append(vals, v)
+	}
+	sort.Strings(vals)
+	for _, v := range vals {
+		u := v
+		if !strings.Contains(u, "://") {
+			u = "http://" + u
+		}
+		if h, _, _ := SplitURL(u); h != "" {
+			if _, ok := byHost[h]; !ok {
+				byHost[h] = d.res.Defaults[v]
+			}
+		}
+	}
+	for i := range d.out.Outbounds {
+		o := &d.out.Outbounds[i]
+		if key, ok := byHost[o.Host]; ok && o.Host != "" {
+			o.HostFrom = "valor por defecto de " + key
+		}
+	}
 }
 
 // declaredEnv resolves the calls whose address is a variable of the

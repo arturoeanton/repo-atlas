@@ -164,6 +164,9 @@ type Const struct {
 	Path  string `json:"path"`
 	Line  int    `json:"line"`
 	Func  string `json:"func,omitempty"`
+	// Default is the value the code falls back to when an env constant's
+	// variable is not set: getenv("X", "http://orders"), env.X || "…".
+	Default string `json:"default,omitempty"`
 }
 
 // Class is a class, interface or struct-like declaration.
@@ -325,8 +328,11 @@ type Outbound struct {
 	System string `json:"system,omitempty"`
 	// Store is the name the code gives the database or bucket of a db
 	// outbound (client.Database("shop"), Bucket: "invoices-prod").
-	Store    string   `json:"store,omitempty"`
-	Op       string   `json:"op,omitempty"`
+	Store string `json:"store,omitempty"`
+	Op    string `json:"op,omitempty"`
+	// HostFrom says where the host comes from when no configuration sets
+	// it: the default of the variable that holds it.
+	HostFrom string   `json:"host_from,omitempty"`
 	Evidence Evidence `json:"evidence"`
 }
 

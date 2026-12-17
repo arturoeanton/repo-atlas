@@ -10,6 +10,20 @@ import (
 // «const { AD_ADDR = ”, PORT: port } = process.env» at the top of a module.
 var envPatternRe = regexp.MustCompile(`(?m)^(?:export\s+)?(?:const|let|var)\s*\{([^{}]*)\}\s*=\s*(?:process\.env|import\.meta\.env)\s*;?\s*$`)
 
+// The fallback written beside an environment read: a second argument
+// («getenv("X", "http://orders")») or an alternative («env.X || "…"»,
+// «?? "…"», «or "…"»).
+var envDefaultRe = regexp.MustCompile("(?:,\\s*|\\|\\|\\s*|\\?\\?\\s*|\\bor\\s+)[\"'`]([^\"'`\\n${}]{1,200})[\"'`]\\s*\\)?\\s*;?\\s*$")
+
+// envDefault is the literal an environment read falls back to, "" when the
+// code gives none.
+func envDefault(expr string) string {
+	if m := envDefaultRe.FindStringSubmatch(strings.TrimSpace(expr)); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 var envNameRe = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
 
 func isScript(path string) bool {
@@ -37,7 +51,7 @@ func envPatternConsts(path string, src []byte) []model.Const {
 		for _, part := range strings.Split(body, ",") {
 			at := line + strings.Count(body[:offset], "\n") + strings.Count(part[:len(part)-len(strings.TrimLeft(part, " \t\r\n"))], "\n")
 			offset += len(part) + 1
-			part, _, _ = strings.Cut(part, "=") // the default says nothing about where it comes from
+			part, def, _ := strings.Cut(part, "=")
 			key, local, renamed := strings.Cut(part, ":")
 			key, local = strings.TrimSpace(key), strings.TrimSpace(local)
 			if !renamed {
@@ -46,7 +60,11 @@ func envPatternConsts(path string, src []byte) []model.Const {
 			if strings.HasPrefix(key, "...") || !envNameRe.MatchString(key) || !envNameRe.MatchString(local) || len(out) >= 200 {
 				continue
 			}
-			out = append(out, model.Const{Name: local, Path: path, Line: at, Kind: "env", Value: key})
+			c := model.Const{Name: local, Path: path, Line: at, Kind: "env", Value: key}
+			if d := strings.TrimSpace(def); len(d) >= 2 && strings.ContainsRune("'\"`", rune(d[0])) && d[len(d)-1] == d[0] && !strings.Contains(d, "${") {
+				c.Default = d[1 : len(d)-1]
+			}
+			out = append(out, c)
 		}
 	}
 	return out

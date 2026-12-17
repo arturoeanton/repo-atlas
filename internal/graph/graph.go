@@ -93,6 +93,9 @@ type Edge struct {
 	Routes     []string         `json:"routes,omitempty"`
 	Confidence string           `json:"confidence"`
 	Evidence   []model.Evidence `json:"evidence"`
+	// Notes say what the confidence rests on when it is not the code alone
+	// («dirección tomada del valor por defecto de ORDERS_URL»).
+	Notes []string `json:"notes,omitempty"`
 }
 
 // Topology is the workspace graph plus the links used to build flows.
@@ -432,7 +435,7 @@ func Build(repos []model.RepoResult) Topology {
 							}
 						}
 						conf = model.ConfMedium
-						if len(matched) > 0 {
+						if len(matched) > 0 && o.HostFrom == "" {
 							conf = model.ConfHigh
 						}
 					}
@@ -478,7 +481,14 @@ func Build(repos []model.RepoResult) Topology {
 								proto = "SMTP"
 							}
 						}
-						e := addEdge(from, id, EdgeSync, proto, proto, confFor(o.Resolved), o.Evidence)
+						xc := confFor(o.Resolved)
+						if o.HostFrom != "" {
+							xc = model.ConfMedium
+						}
+						e := addEdge(from, id, EdgeSync, proto, proto, xc, o.Evidence)
+						if note := "dirección tomada del " + o.HostFrom; o.HostFrom != "" && !contains(e.Notes, note) && len(e.Notes) < 4 {
+							e.Notes = append(e.Notes, note)
+						}
 						if what != "" && len(e.Routes) < 12 && !contains(e.Routes, what) {
 							e.Routes = append(e.Routes, what)
 						}
@@ -486,6 +496,11 @@ func Build(repos []model.RepoResult) Topology {
 					continue
 				}
 				e := addEdge(from, RepoNodeID(target), EdgeSync, "HTTP", "HTTP", conf, o.Evidence)
+				if o.HostFrom != "" && o.Host != "" {
+					if note := "dirección tomada del " + o.HostFrom; !contains(e.Notes, note) && len(e.Notes) < 4 {
+						e.Notes = append(e.Notes, note)
+					}
+				}
 				for _, m := range matched {
 					t.Links[o.ID] = append(t.Links[o.ID], m.ID)
 					rt := m.Method + " " + m.Route

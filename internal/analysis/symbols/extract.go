@@ -931,7 +931,7 @@ func (e *extractor) addConst(m match) {
 		// '{}/{}'.format(base, id): a string built from other values
 		c.Kind, c.Value = "template", pyVal
 	} else if key := EnvKey(valText); key != "" && !strings.ContainsAny(strings.TrimSpace(valText), "\n") && len(valText) < 200 && !tmplStart.MatchString(strings.TrimSpace(valText)) {
-		c.Kind, c.Value = "env", key
+		c.Kind, c.Value, c.Default = "env", key, envDefault(valText)
 	} else if isString {
 		c.Kind, c.Value = "string", unquote(valText)
 	} else if v, ok := e.templateOf(val); ok {

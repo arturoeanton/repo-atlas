@@ -41,7 +41,7 @@ export interface GraphNode {
 export interface GraphUnit { name: string; kind: string; label: string; dir: string; runs: string; exposes: string; uses?: string[]; evidence: Evidence }
 export interface GraphEdge {
   id: string; from: string; to: string; kind: 'sync' | 'async' | 'dep'; protocol: string; label: string
-  topics?: string[]; routes?: string[]; confidence: 'alta' | 'media' | 'baja' | 'declarada'; evidence: Evidence[]
+  topics?: string[]; routes?: string[]; confidence: 'alta' | 'media' | 'baja' | 'declarada'; evidence: Evidence[]; notes?: string[]
 }
 /** A client from a package (C#, Roslyn) that receives a repo's data calls: an edge only once a person declares its target. */
 export interface TopologyClient {
