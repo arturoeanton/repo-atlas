@@ -169,3 +169,15 @@ describe('MetricsPage', () => {
     expect(screen.getByText('Entrega, flujo de trabajo y salud del código · últimos 30 días')).toBeInTheDocument()
   })
 })
+
+describe('workspace que no existe', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it('lo dice sin ofrecer pestañas ni reanalizar', async () => {
+    mockFetch({ '/api/me': { login: 'demo' } }) // every other route answers 404
+    renderAt(<MetricsPage />, '/w/no-existe/metrics', '/w/:workspace/metrics')
+    expect(await screen.findByText('No encontramos el workspace «no-existe»')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Reanalizar/ })).toBeNull()
+    expect(screen.queryByRole('navigation', { name: 'Vistas' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Ir a Repositorios' })).toBeInTheDocument()
+  })
+})

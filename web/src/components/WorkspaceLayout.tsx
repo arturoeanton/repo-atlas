@@ -84,12 +84,14 @@ export function WorkspaceLayout({ title, subtitle, exportView, agent, heading, c
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
               {exportView && info?.result_id !== undefined && <ExportMenu view={exportView.view} params={{ workspace: slug, ...(exportView.params ?? {}) }} />}
               {info?.result_id !== undefined && <ReportMenu workspace={slug} />}
-              <button type="button" className="btn btn-primary" onClick={reanalyze} disabled={!!running}>
-                <Icon name="refresh" /><span>{running ? 'Analizando…' : 'Reanalizar'}</span>
-              </button>
+              {!notFound && (
+                <button type="button" className="btn btn-primary" onClick={reanalyze} disabled={!!running}>
+                  <Icon name="refresh" /><span>{running ? 'Analizando…' : 'Reanalizar'}</span>
+                </button>
+              )}
             </div>
           </div>
-          <nav aria-label="Vistas" className="tabs" ref={tabsRef} onKeyDown={tabKeys}>
+          {!notFound && <nav aria-label="Vistas" className="tabs" ref={tabsRef} onKeyDown={tabKeys}>
             {TABS.map(([key, label]) => (
               <NavLink key={key} to={`/w/${slug}/${key}`} onMouseEnter={() => prefetchRoute(key)} onFocus={() => prefetchRoute(key)}
                 {...(key === 'sequence' || key === 'states' ? { className: () => '', 'aria-current': loc.pathname.includes(`/${key}`) ? 'page' as const : undefined } : {})}>
@@ -99,7 +101,7 @@ export function WorkspaceLayout({ title, subtitle, exportView, agent, heading, c
             {monorepo
               ? <NavLink to={`/r/${monorepo.name}/packages?ws=${slug}`} onMouseEnter={() => prefetchRoute('packages')} onFocus={() => prefetchRoute('packages')}>Monorepo</NavLink>
               : <span className="tab-disabled" aria-disabled="true" title="Ningún repo del workspace es un monorepo">Monorepo</span>}
-          </nav>
+          </nav>}
         </div>
         {reErr && <div className="error-box" role="alert">{reErr}</div>}
         <AnalysisProgress analysis={info?.analysis} />

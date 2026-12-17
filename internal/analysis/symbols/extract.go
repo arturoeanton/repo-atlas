@@ -15,7 +15,7 @@ import (
 )
 
 // EnvRe matches reads of environment variables in the supported languages.
-var EnvRe = regexp.MustCompile(`(?:os\.Getenv|System\.getenv|Environment\.GetEnvironmentVariable|os\.getenv|os\.environ\.get|getenv)\(\s*["'@]?"?([A-Za-z0-9_]+)["']|os\.environ\[\s*["']([A-Za-z0-9_]+)["']\s*\]|(?:process\.env|import\.meta\.env)\.([A-Za-z0-9_]+)|process\.env\[\s*["']([A-Za-z0-9_]+)["']\s*\]`)
+var EnvRe = regexp.MustCompile(`(?:os\.Getenv|System\.getenv\(\)\.get(?:OrDefault)?|System\.getenv|Environment\.GetEnvironmentVariable|os\.getenv|os\.environ\.get|getenv)\(\s*["'@]?"?([A-Za-z0-9_]+)["']|os\.environ\[\s*["']([A-Za-z0-9_]+)["']\s*\]|(?:process\.env|import\.meta\.env)\.([A-Za-z0-9_]+)|process\.env\[\s*["']([A-Za-z0-9_]+)["']\s*\]`)
 
 // CfgRe matches reads of application settings: .NET configuration keys,
 // connection strings, the upper-case attributes of a settings object
@@ -143,6 +143,7 @@ func ExtractFileCtx(ctx context.Context, langKey, path string, src []byte) (fact
 		return model.Facts{}, fmt.Errorf("%s: %w", path, ErrParseBudget)
 	}
 	e.facts.Consts = append(e.facts.Consts, settingConsts(path, src)...)
+	e.facts.Consts = append(e.facts.Consts, envPatternConsts(path, src)...)
 	return e.facts, nil
 }
 
