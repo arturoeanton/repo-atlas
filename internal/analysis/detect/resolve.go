@@ -21,6 +21,35 @@ type Resolver struct {
 	// deployment files declare for a variable read there.
 	File     string
 	Declared func(file, key string) string
+	// Defaults records the fallbacks used because nothing sets the
+	// variable: value -> variable.
+	Defaults map[string]string
+}
+
+// usableDefault says whether a fallback names somewhere: a loopback address
+// only says where a developer runs things.
+func usableDefault(v string) bool {
+	h, _, _ := SplitURL(v)
+	if h == "" && !strings.Contains(v, "://") {
+		h, _, _ = SplitURL("http://" + v)
+	}
+	if i := strings.LastIndex(h, ":"); i >= 0 {
+		h = h[:i]
+	}
+	switch strings.ToLower(h) {
+	case "", "localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]", "host.docker.internal":
+		return false
+	}
+	return true
+}
+
+func (r *Resolver) noteDefault(v, key string) {
+	if r.Defaults == nil {
+		r.Defaults = map[string]string{}
+	}
+	if _, ok := r.Defaults[v]; !ok {
+		r.Defaults[v] = key
+	}
 }
 
 // NewResolver indexes the constants of a repo.
@@ -77,6 +106,7 @@ func (r *Resolver) expand(s string) string {
 			return v
 		}
 		if sm[2] != "" {
+			r.noteDefault(sm[2], sm[1])
 			return sm[2]
 		}
 		return m
@@ -142,6 +172,10 @@ func (r *Resolver) constValue(c model.Const) (string, bool) {
 	if c.Kind == "env" {
 		if v, ok := r.envValue(c.Value); ok {
 			return v, true
+		}
+		if c.Default != "" && usableDefault(c.Default) {
+			r.noteDefault(c.Default, c.Value)
+			return c.Default, true
 		}
 		return "${" + c.Value + "}", false
 	}

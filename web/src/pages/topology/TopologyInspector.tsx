@@ -119,7 +119,7 @@ export function EdgeInspector({ edge, nodes, slug, ws, flows, onBack }: { edge: 
           {!!edge.routes?.length && <Field label="Rutas">{edge.routes.map((r) => <code key={r} style={{ display: 'block' }}>{r}</code>)}</Field>}
           <Field label="Confianza">{edge.confidence === 'declarada'
             ? 'Declarada por una persona: el código muestra las llamadas al cliente, no a qué servicio van'
-            : edge.confidence ? edge.confidence[0]!.toUpperCase() + edge.confidence.slice(1) : undefined}</Field>
+            : edge.confidence ? <>{edge.confidence[0]!.toUpperCase() + edge.confidence.slice(1)}{edge.notes?.map((n) => <span key={n} className="muted" style={{ display: 'block', fontSize: 12.5 }}>{n}</span>)}</> : undefined}</Field>
         </div>
         <div className="gv-sep" />
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

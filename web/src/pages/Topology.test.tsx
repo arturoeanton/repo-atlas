@@ -7,6 +7,7 @@ import { useHighlights } from '../components/Highlight'
 import type { FlowSummary, Topology } from '../api/types'
 import TopologyPage, { defaultNode } from './Topology'
 import { layoutTopology } from './topology/layoutTopology'
+import { EdgeInspector } from './topology/TopologyInspector'
 
 // React Flow needs these browser APIs, missing in jsdom.
 beforeAll(() => {
@@ -145,5 +146,16 @@ describe('topology layout', () => {
     expect(b('repo:shared-contracts').x).toBe(b('repo:api-gateway').x)
     expect(b('repo:shared-contracts').y).toBeGreaterThan(b('repo:api-gateway').y)
     expect(routes.get('e1')?.points.length).toBeGreaterThan(1)
+  })
+})
+
+describe('EdgeInspector', () => {
+  it('says where an address of medium confidence comes from', () => {
+    const nodes = new Map(topo.nodes.map((n) => [n.id, n]))
+    const edge = { ...topo.edges[0]!, protocol: 'HTTP', confidence: 'media' as const, notes: ['dirección tomada del valor por defecto de ORDERS_URL'] }
+    renderAt(<EdgeInspector edge={edge} nodes={nodes} slug="acme" ws={ws as never} onBack={() => {}} />, '/w/acme/topology', '/w/:workspace/topology')
+    const panel = screen.getByRole('complementary', { name: /Conexión de api-gateway a invoices-core/ })
+    expect(within(panel).getByText('Media')).toBeInTheDocument()
+    expect(within(panel).getByText('dirección tomada del valor por defecto de ORDERS_URL')).toBeInTheDocument()
   })
 })

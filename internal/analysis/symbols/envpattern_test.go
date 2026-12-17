@@ -57,3 +57,25 @@ func TestJavaEnvironmentMap(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvDefault(t *testing.T) {
+	for expr, want := range map[string]string{
+		`os.getenv("ORDERS_URL", "http://orders:8080")`:         "http://orders:8080",
+		`process.env.ORDERS_URL || 'http://orders:8080'`:        "http://orders:8080",
+		`process.env.ORDERS_URL ?? "http://orders";`:            "http://orders",
+		`os.environ.get("X") or "http://x"`:                     "http://x",
+		`Environment.GetEnvironmentVariable("X") ?? "http://x"`: "http://x",
+		`System.getenv().getOrDefault("AD_ADDR", "ads:9555")`:   "ads:9555",
+		`os.getenv("X")`:                      "",
+		"process.env.X || `http://${HOST}/x`": "",
+		`os.getenv("X", other)`:               "",
+	} {
+		if got := envDefault(expr); got != want {
+			t.Errorf("envDefault(%s) = %q, want %q", expr, got, want)
+		}
+	}
+	cs := envPatternConsts("a.ts", []byte("const { AD_ADDR = 'ads:9555', PORT } = process.env\n"))
+	if len(cs) != 2 || cs[0].Default != "ads:9555" || cs[1].Default != "" {
+		t.Errorf("desestructuración: %+v", cs)
+	}
+}
