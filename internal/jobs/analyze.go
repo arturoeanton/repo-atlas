@@ -475,7 +475,7 @@ func analyze(ctx context.Context, d *Deps, a db.Analysis, p *progress) (*pipelin
 	}
 	p.set("clone", 100, "")
 
-	ws, err := pipeline.Run(ctx, inputs, pipeline.Options{Now: time.Now(), MaxCommits: d.Cfg.CloneDepth}, p.set)
+	ws, err := pipeline.Run(ctx, inputs, pipeline.Options{Now: time.Now(), MaxCommits: d.Cfg.CloneDepth, PeopleTime: d.Cfg.PeopleTime}, p.set)
 	if err != nil {
 		return nil, err
 	}
@@ -499,7 +499,7 @@ func analyze(ctx context.Context, d *Deps, a db.Analysis, p *progress) (*pipelin
 			if rerr != nil {
 				re = nil
 			}
-			raw := metrics.FetchDelivery(ctx, client, ghRepos, metrics.FetchOptions{Since: time.Now().AddDate(-2, 0, 0), MaxPRs: d.Cfg.MaxPRs, DeployWorkflow: re, IncidentLabel: d.Cfg.IncidentLabel,
+			raw := metrics.FetchDelivery(ctx, client, ghRepos, metrics.FetchOptions{Since: time.Now().AddDate(-2, 0, 0), MaxPRs: d.Cfg.MaxPRs, DeployWorkflow: re, IncidentLabel: d.Cfg.IncidentLabel, Budget: d.Cfg.GitHubTime,
 				Progress: func(done, total int) {
 					p.set(StageGitHub, done*70/max(total, 1), fmt.Sprintf("entregas y pull requests · %d de %d repos", done, total))
 				}})
@@ -511,11 +511,11 @@ func analyze(ctx context.Context, d *Deps, a db.Analysis, p *progress) (*pipelin
 				}
 			}
 			if late > 0 {
-				ws.Degrade(StageGitHub, fmt.Sprintf("se agotó el tiempo para consultar GitHub: %d de %d repos con métricas de entrega parciales", late, len(ghRepos)))
+				ws.Degrade(StageGitHub, fmt.Sprintf("se agotó el tiempo para consultar GitHub (%s; se amplía con ANALYSIS_GITHUB_TIME): %d de %d repos con métricas de entrega parciales", humanDur(max(d.Cfg.GitHubTime, time.Minute)), late, len(ghRepos)))
 			}
 			p.set(StageGitHub, 70, "cobertura publicada")
 			// The report CI published is newer than one committed to the repo.
-			cov := metrics.FetchCoverageAll(ctx, client, ghRepos, 0)
+			cov := metrics.FetchCoverageAll(ctx, client, ghRepos, d.Cfg.GitHubTime/2)
 			for i := range ws.Repos {
 				r := &ws.Repos[i]
 				if dbr := byName[r.Repo.Name]; !dbr.IsDemo {
@@ -533,7 +533,7 @@ func analyze(ctx context.Context, d *Deps, a db.Analysis, p *progress) (*pipelin
 			for _, gr := range ghRepos {
 				targets[gr.Name] = people.GitHubRepo{Owner: gr.Owner, Name: gr.Name}
 			}
-			pctx, pcancel := context.WithTimeout(ctx, time.Minute)
+			pctx, pcancel := context.WithTimeout(ctx, max(d.Cfg.GitHubTime/3, time.Minute))
 			people.EnrichGitHub(pctx, people.NewGitHubAPI(client.Client), &ws.People, targets, people.MaxGitHubCalls)
 			pcancel()
 		}

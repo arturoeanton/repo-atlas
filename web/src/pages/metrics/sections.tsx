@@ -224,7 +224,7 @@ export function RepoHealthTable({ code, workspace, canUpload, onChange }: { code
       <p className="ra-note">
         LOC, complejidad, duplicación y acoplamiento se calculan del código. Bus factor = personas que concentran el 50 % de los commits de los últimos 90 días del historial de git
         {' '}(de todo el historial si no hubo commits en ese tiempo). Cobertura: informe cargado aquí, artefacto de GitHub Actions o informe dentro del repo; pasa el cursor por la cifra para ver de dónde sale.
-        {' '}Umbrales: complejidad media &gt; {esNum(t.avg_complexity)}, duplicación &gt; {esNum(t.duplication_pct)} %, cobertura &lt; {esNum(t.coverage)} %, bus factor ≤ {esNum(t.bus_factor)}.
+        {' '}Umbrales: complejidad media &gt; {esNum(t.avg_complexity)}, duplicación &gt; {esNum(t.duplication_pct)} %, cobertura &lt; {esNum(t.coverage)} %, bus factor ≤ {esNum(t.bus_factor)}{t.bus_factor_min_commits ? ` (solo en repos con ${esNum(t.bus_factor_min_commits)} commits o más: con menos historial no dice nada)` : ''}.
       </p>
       {canUpload && workspace && code.repos.length > 0 && <CoverageUpload workspace={workspace} repos={code.repos} onChange={onChange} />}
     </Section>

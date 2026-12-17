@@ -75,7 +75,13 @@ type Options struct {
 	// when it runs out the remaining files are skipped and the stage is
 	// reported as partial instead of failing the analysis.
 	Budget time.Duration
+	// PeopleTime bounds git blame over the whole workspace (0 =
+	// DefaultPeopleTime).
+	PeopleTime time.Duration
 }
+
+// DefaultPeopleTime is how long git blame may take over a workspace.
+const DefaultPeopleTime = 8 * time.Minute
 
 // DefaultBudget is the parse budget per repo when Options.Budget is 0.
 const DefaultBudget = 20 * time.Minute
@@ -102,13 +108,15 @@ type WorkspaceResult struct {
 	Degraded map[string][]string `json:"degraded,omitempty"`
 }
 
-// blameBudget is how long git blame may take in each repo: the whole
-// workspace gets about three minutes, so many repos do not add up to an
-// analysis that never ends (a repo that runs out says so and keeps what it
-// blamed).
-func blameBudget(repos int) time.Duration {
-	const total = 3 * time.Minute
-	return min(people.DefaultBudget, max(total/time.Duration(max(repos, 1)), 12*time.Second))
+// blameBudget is how long git blame may take in each repo: the workspace
+// shares total, so many repos do not add up to an analysis that never ends
+// (a repo that runs out says so and keeps what it blamed). One repo never
+// takes more than half of it.
+func blameBudget(repos int, total time.Duration) time.Duration {
+	if total <= 0 {
+		total = DefaultPeopleTime
+	}
+	return min(total/2, max(total/time.Duration(max(repos, 1)), 12*time.Second))
 }
 
 // Degrade records what a stage run after the pipeline left out.
@@ -548,15 +556,16 @@ func Run(ctx context.Context, inputs []RepoInput, opts Options, progress Progres
 			return nil, err
 		}
 		progress("people", i*100/len(parts), p.res.Repo.Name)
+		blame := blameBudget(len(parts), opts.PeopleTime)
 		r := ws.Repos[i]
 		pr := people.Repo{Repo: r.Repo.Name}
 		guard(&notes, "personas de "+r.Repo.Name, func() {
 			pr = people.Analyze(ctx, people.Input{Repo: r.Repo.Name, Dir: p.dir, Files: r.Files, Sources: ws.Sources[r.Repo.Name],
 				Entries: r.Entries, Outbounds: r.Outbounds, Functions: r.Facts.Functions, CodeOwners: r.Inventory.CodeOwners},
-				people.Options{Now: opts.Now, MaxCommits: opts.MaxCommits, Budget: blameBudget(len(parts))})
+				people.Options{Now: opts.Now, MaxCommits: opts.MaxCommits, Budget: blame})
 		})
 		if pr.BudgetHit {
-			notes = append(notes, fmt.Sprintf("personas de %s: se alcanzó el tiempo máximo de git blame; se analizaron %d archivos", r.Repo.Name, pr.BlamedFiles))
+			notes = append(notes, fmt.Sprintf("personas de %s: se alcanzó el tiempo máximo de git blame (%d s por repo; se amplía con ANALYSIS_PEOPLE_TIME); se analizaron %d archivos", r.Repo.Name, int(blame.Seconds()), pr.BlamedFiles))
 		}
 		ws.People.Repos = append(ws.People.Repos, pr)
 	}

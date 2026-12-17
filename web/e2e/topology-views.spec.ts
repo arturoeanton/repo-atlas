@@ -103,3 +103,24 @@ test('cada vista dibuja todas sus conexiones al abrirla', async ({ page }) => {
     }), { message: `conexiones de ${v}`, timeout: 10_000 }).toBe(true)
   }
 })
+
+// A flow opens at its origin (the caller and the trigger), even when the
+// page focuses by itself a later step with findings; picking a step that is
+// out of sight brings it into view.
+test('la secuencia abre en su origen y sigue al paso elegido', async ({ page }) => {
+  await analyzedDemo(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/w/acme/sequence')
+  const diagram = page.locator('svg[role="img"][aria-label^="Diagrama de secuencia"]')
+  await expect(diagram).toBeVisible()
+  const left = () => diagram.evaluate((svg) => {
+    let el: HTMLElement | null = svg.parentElement
+    while (el && el.scrollWidth <= el.clientWidth) el = el.parentElement
+    return el ? el.scrollLeft : -1
+  })
+  await page.waitForTimeout(500)
+  expect(await left()).toBe(0)
+  await page.locator('[aria-label^="8 "]').first().focus()
+  await page.keyboard.press('Enter')
+  await expect.poll(left).toBeGreaterThan(100)
+})

@@ -100,6 +100,7 @@ Contrato JSON: `docs/INSPECTIONS_CONTRACT.md`. Cada repo se inspecciona por sepa
   - solo `https://github.com/<owner>/<repo>(.git)`, después de `--`; la rama se valida;
   - antes del checkout se lista el árbol (`ls-tree -l`) y se rechaza si supera `ANALYSIS_MAX_CLONE_MB` o `ANALYSIS_MAX_FILES` (una zip bomb no llega a escribirse); un vigilante corta la descarga si `.git` crece de más;
   - timeout por repo (`ANALYSIS_REPO_TIMEOUT`) que mata el grupo de procesos de git, y límite de tamaño previo (`ANALYSIS_MAX_REPO_MB`);
+  - tiempo máximo por workspace de las dos etapas que crecen con la cantidad de repos: lectura de la API de GitHub (`ANALYSIS_GITHUB_TIME`, 6 min) y `git blame` (`ANALYSIS_PEOPLE_TIME`, 8 min); al agotarse, el análisis queda parcial y lo dice
   - un directorio 0700 por job bajo `$ANALYSIS_TMP_DIR/repoatlas-jobs`, que se borra al terminar (también con pánico); al arrancar, el worker y la API en modo inline borran los que quedaron de un proceso caído.
 - **Lectura del checkout** (`inventory`): solo archivos regulares (ni symlinks, ni FIFOs, ni dispositivos), por `os.Root`, hasta 512 KB, sin NUL; UTF-8 inválido se reemplaza; nombres no UTF-8 o con caracteres de control, más de 48 niveles o más de 100 000 archivos se omiten; los minificados, con líneas de más de 16 KB o anidados más de 512 niveles se cuentan pero no se parsean. Cada archivo tiene 5 s de parseo y el repo un presupuesto total; lo omitido marca la etapa como «parcial», no falla el análisis.
 - **Token de GitHub**:
