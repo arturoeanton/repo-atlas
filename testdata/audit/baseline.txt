@@ -113,6 +113,9 @@ bank-of-anthos AUD-UNIT userservice dir="src/accounts/userservice" service (Dock
 bank-of-anthos AUD-E map[http:22] type monorepo
 bank-of-anthos AUD-FLOWS 22 with>1 step 14
 opentelemetry-demo AUD-EDGE infra:kafka -> repo:opentelemetry-demo [async/Kafka/alta]
+opentelemetry-demo AUD-EDGE repo:opentelemetry-demo -> ext:grpc:currencyservice [sync/gRPC/alta]
+opentelemetry-demo AUD-EDGE repo:opentelemetry-demo -> ext:grpc:emailservice [sync/gRPC/alta]
+opentelemetry-demo AUD-EDGE repo:opentelemetry-demo -> ext:grpc:shippingservice [sync/gRPC/alta]
 opentelemetry-demo AUD-EDGE repo:opentelemetry-demo -> infra:kafka [async/Kafka/alta]
 opentelemetry-demo AUD-EDGE repo:opentelemetry-demo -> infra:postgres/@opentelemetry-demo [sync/SQL/alta]
 opentelemetry-demo AUD-EDGE repo:opentelemetry-demo -> infra:redis/@opentelemetry-demo [sync/Redis/alta]
@@ -124,6 +127,9 @@ opentelemetry-demo AUD-C4 c:opentelemetry-demo/checkout -> c:opentelemetry-demo/
 opentelemetry-demo AUD-C4 c:opentelemetry-demo/checkout -> c:opentelemetry-demo/payment [gRPC] PaymentService.Charge
 opentelemetry-demo AUD-C4 c:opentelemetry-demo/checkout -> c:opentelemetry-demo/product-catalog [gRPC] ProductCatalogService.GetProduct
 opentelemetry-demo AUD-C4 c:opentelemetry-demo/checkout -> c:opentelemetry-demo/shipping [HTTP] POST /get-quote, POST /ship-order
+opentelemetry-demo AUD-C4 c:opentelemetry-demo/checkout -> ext:grpc:currencyservice [gRPC] gRPC
+opentelemetry-demo AUD-C4 c:opentelemetry-demo/checkout -> ext:grpc:emailservice [gRPC] gRPC
+opentelemetry-demo AUD-C4 c:opentelemetry-demo/checkout -> ext:grpc:shippingservice [gRPC] gRPC
 opentelemetry-demo AUD-C4 c:opentelemetry-demo/checkout -> infra:kafka [Kafka] publica orders
 opentelemetry-demo AUD-C4 c:opentelemetry-demo/frontend -> c:opentelemetry-demo/ad [gRPC] AdService.GetAds
 opentelemetry-demo AUD-C4 c:opentelemetry-demo/frontend -> c:opentelemetry-demo/cart [gRPC] CartService.GetCart, CartService.AddItem, CartService.GetCart, …
