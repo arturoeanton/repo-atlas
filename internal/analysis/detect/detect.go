@@ -49,6 +49,7 @@ type detector struct {
 	byName    map[string][]model.Function
 	out       Result
 	seenEntry map[string]bool
+	imp       *importSDK // JS/TS, Python, JVM: SDKs by import (lazy)
 	// namedConsumers: see flushNamedConsumers.
 	namedConsumers []model.Entry
 	seenOut        map[string]bool
@@ -957,6 +958,11 @@ func (d *detector) outbounds() {
 		}
 		if !handled && lib.Cat == "" {
 			if handled, lib = d.csSDKOut(c, recv, ev); handled {
+				continue
+			}
+		}
+		if !handled && lib.Cat == "" {
+			if handled, lib = d.importSDKOut(c, recv, ev); handled {
 				continue
 			}
 		}
