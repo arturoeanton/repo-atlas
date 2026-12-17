@@ -1,0 +1,85 @@
+import { expect, test, type Page } from '@playwright/test'
+
+const H = { 'X-Requested-With': 'repoatlas' }
+
+async function analyzedDemo(page: Page) {
+  await page.goto('/login')
+  await page.getByRole('button', { name: /modo desarrollo/i }).click()
+  await expect(page).toHaveURL(/\/repos/)
+  const ws = await (await page.request.get('/api/workspaces/acme', { headers: H })).json()
+  if (ws.analysis?.status !== 'done') {
+    const res = await page.request.post('/api/analyses', { headers: { ...H, 'Content-Type': 'application/json' }, data: { workspace: 'acme' } })
+    expect(res.status()).toBeLessThan(300)
+    await expect.poll(async () => (await (await page.request.get('/api/workspaces/acme', { headers: H })).json()).analysis?.status, { timeout: 120_000 }).toBe('done')
+  }
+}
+
+// The views of the architecture map: the network between repos, where the data is,
+// and the three C4 levels, each drawn and exportable.
+test('vistas del mapa: red, datos y C4', async ({ page }) => {
+  await analyzedDemo(page)
+  await page.goto('/w/acme/topology')
+  const views = page.getByRole('group', { name: 'Vista' })
+  const nodes = page.locator('.react-flow__node')
+  await expect(nodes.first()).toBeVisible({ timeout: 30_000 })
+  await expect(views.getByRole('button', { name: 'Red' })).toHaveAttribute('aria-pressed', 'true')
+
+  // Datos: one node per store, and the table of who reads and writes each one.
+  await views.getByRole('button', { name: 'Datos' }).click()
+  await expect(page.getByText('Dónde están los datos')).toBeVisible()
+  await expect(nodes.first()).toBeVisible()
+  const stores = page.locator('.gv-stores')
+  await expect(stores).toBeVisible()
+  expect(await stores.locator('tbody tr').count()).toBeGreaterThan(0)
+  // No name of a card is cut: the text fits its box.
+  const cut = await page.locator('.gv-node-text b').evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent))
+  expect(cut).toEqual([])
+
+  // C4, level 1: the system, the people who use it and the external systems.
+  await views.getByRole('button', { name: 'Contexto' }).click()
+  await expect(page.getByText('C4 · Contexto del sistema')).toBeVisible()
+  await expect(nodes.first()).toBeVisible()
+  const exports = page.locator('.gv-c4-export')
+  for (const name of ['Structurizr DSL', 'Mermaid C4', 'SVG']) await expect(exports.getByRole('link', { name })).toBeVisible()
+  await expect(exports.getByRole('button', { name: 'PNG' })).toBeVisible()
+
+  // Level 2: the programs that are deployed, their stores and queues.
+  await views.getByRole('button', { name: 'Contenedores' }).click()
+  await expect(page.getByText('C4 · Contenedores')).toBeVisible()
+  expect(await nodes.count()).toBeGreaterThanOrEqual(7)
+
+  // Level 3: the components of a container, chosen from the list.
+  const components = views.getByRole('button', { name: 'Componentes' })
+  if (await components.count()) {
+    await components.click()
+    await expect(page.getByText('C4 · Componentes')).toBeVisible()
+    await expect(page.getByRole('combobox', { name: 'Contenedor' })).toBeVisible()
+    await expect(nodes.first()).toBeVisible()
+  }
+
+  // Every export answers with what it says it is.
+  for (const [q, want] of [
+    ['format=structurizr', 'workspace'], ['format=mermaid&level=context', 'C4Context'], ['format=mermaid&level=containers', 'C4Container'],
+    ['format=svg&level=context', '<svg'], ['format=svg&level=containers', '<svg'],
+  ] as const) {
+    const r = await page.request.get(`/api/export/c4?workspace=acme&${q}`, { headers: H })
+    expect(r.status(), q).toBe(200)
+    expect(await r.text(), q).toContain(want)
+  }
+
+  // The PNG is drawn in the browser from the SVG and downloaded.
+  await views.getByRole('button', { name: 'Contenedores' }).click()
+  const download = page.waitForEvent('download')
+  await exports.getByRole('button', { name: 'PNG' }).click()
+  expect((await download).suggestedFilename()).toMatch(/^c4-containers-acme\.png$/)
+})
+
+// The report carries what the map shows: programs, stores, shared data.
+test('el informe incluye programas, almacenes y datos compartidos', async ({ page }) => {
+  await analyzedDemo(page)
+  const r = await page.request.get('/api/workspaces/acme/report.md', { headers: H })
+  expect(r.status()).toBe(200)
+  const md = await r.text()
+  expect(md).toContain('Dónde están los datos')
+  expect(md).toContain('Topología')
+})

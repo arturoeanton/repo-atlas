@@ -243,6 +243,8 @@ Muestra los endpoints, las llamadas salientes, los flujos y, opcionalmente, los 
 
 **Nombres fuera de SQL.** En Python y JS/TS se leen la base y la colección de Mongo (`client["shop"]`, `db.collection("users")`), la tabla de DynamoDB (`dynamodb.Table("orders")`, `TableName`) y el índice de Elasticsearch. En Go, el topic de Kafka se lee donde el código lo escribe —el literal del mensaje, del `Writer` o del `ReaderConfig`— y se sigue hasta su valor, incluso si es una variable de paquete que sale de una función con un valor por defecto.
 
+**Mapa, C4 e informe.** Cada nivel de C4 se exporta también como SVG y PNG, además de Structurizr DSL y Mermaid. Las tarjetas del mapa se ensanchan al nombre más largo para no cortar etiquetas. El informe (PDF, HTML, Markdown) incluye los programas que cada repo despliega, dónde están los datos —quién lee y escribe cada almacén— y los hallazgos de datos compartidos, siempre filtrados por los repos que quien lo pide puede ver.
+
 Además detecta:
 - **Configuración**: compose, k8s, `.env.example`, `application.yml` y `appsettings.json`, para saber a qué servicio apunta cada URL.
 - **Dueños**: CODEOWNERS.

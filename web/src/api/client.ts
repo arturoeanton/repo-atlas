@@ -77,8 +77,8 @@ const wsQuery = <R>(slug: string, rid: number | undefined, part: string) =>
 const normalizeTopology = (t: T.Topology): T.Topology => ({ ...t, nodes: t.nodes ?? [], edges: t.edges ?? [], clients: t.clients ?? [] })
 export const useTopology = (slug: string, rid?: number) => useQuery({ ...wsQuery<T.Topology>(slug, rid, 'topology'), select: normalizeTopology })
 export const useC4 = (slug: string, rid?: number) => useQuery(wsQuery<T.C4Views>(slug, rid, 'c4'))
-/** C4 export: Structurizr DSL (the whole model) or a Mermaid C4 diagram of one level. */
-export const c4ExportURL = (workspace: string, format: 'structurizr' | 'mermaid', level?: string, container?: string) =>
+/** C4 export: Structurizr DSL (the whole model), or one level as a Mermaid C4 diagram or as SVG. */
+export const c4ExportURL = (workspace: string, format: 'structurizr' | 'mermaid' | 'svg', level?: string, container?: string) =>
   `/api/export/c4?${new URLSearchParams({ workspace, format, ...(level ? { level } : {}), ...(container ? { container } : {}) })}`
 /** Declares (to) or removes (to = '') where a package client of a repo sends its calls. */
 export const setClientLink = (slug: string, from: string, client: string, to: string) =>

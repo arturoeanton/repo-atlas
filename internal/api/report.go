@@ -128,6 +128,36 @@ func visibleTopology(t graph.Topology, visible func(string) bool) graph.Topology
 			out.Unmatched = append(out.Unmatched, o)
 		}
 	}
+	// Where the data is: each store with the users this reader may see. A
+	// finding about shared data names every repo that shares it, so it is
+	// kept only when all of them are visible.
+	whole := map[string]bool{}
+	for _, st := range t.Stores {
+		kept := st
+		kept.Users = nil
+		for _, u := range st.Users {
+			if visible(u.Repo) {
+				kept.Users = append(kept.Users, u)
+			}
+		}
+		if len(kept.Users) == 0 {
+			continue
+		}
+		whole[st.ID] = len(kept.Users) == len(st.Users)
+		kept.Shared = len(kept.Users) > 1
+		out.Stores = append(out.Stores, kept)
+	}
+	all := true
+	for _, n := range t.Nodes {
+		if n.Kind != "infra" && n.Repo != "" && !visible(n.Repo) {
+			all = false
+		}
+	}
+	for _, f := range t.DataFindings {
+		if visible(f.Repo) && (all || whole[f.NodeID]) {
+			out.DataFindings = append(out.DataFindings, f)
+		}
+	}
 	return out
 }
 

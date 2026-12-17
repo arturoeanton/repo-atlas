@@ -264,3 +264,35 @@ func section(md, head string) string {
 	}
 	return md[i:min(len(md), i+2500)]
 }
+
+// The topology chapter says what each repo deploys, where the data is and
+// what the code shows about data shared between programs.
+func TestProgramsStoresAndSharedData(t *testing.T) {
+	in := fullInput()
+	ev := func(repo, p string) model.Evidence { return model.Evidence{Repo: repo, Path: p, Line: 7} }
+	in.Repos = append(in.Repos, model.RepoResult{Repo: model.RepoRef{Name: "shop"}, Units: []model.Deployable{
+		{Name: "Orders.API", Dir: "src/Orders", Kind: model.UnitService, Runs: "proyecto web de .NET", Entries: map[string]int{model.EntryHTTP: 3, model.EntryConsumer: 1}, Uses: []string{"postgres", "rabbitmq"}, Evidence: ev("", "src/Orders/Orders.csproj")},
+		{Name: "WebApp", Dir: "src/Web", Kind: model.UnitService, UI: true, Runs: "proyecto web de .NET", Entries: map[string]int{model.EntryHTTP: 1}, Evidence: ev("", "src/Web/Web.csproj")},
+	}})
+	in.Topology.Stores = []graph.Store{{ID: "infra:postgres/orders", Kind: "postgres", Label: "orders", Shared: true, Users: []graph.StoreUser{
+		{Repo: "shop", Access: "lee y escribe", Writes: []string{"Orders"}, Reads: []string{"Orders", "Buyers"}, Evidence: ev("shop", "src/Orders/Repo.cs")},
+		{Repo: "billing", Access: "lee", Reads: []string{"Orders"}, Evidence: ev("billing", "app/db.py")},
+	}}}
+	in.Topology.DataFindings = []model.Finding{{ID: "f1", Repo: "billing", Rule: graph.RuleSharedTable, Severity: model.SevMedium,
+		Title: "Tabla compartida Orders: la escribe shop y la lee billing", Evidence: ev("billing", "app/db.py")}}
+	md := Markdown(Build(context.Background(), in))
+	for _, want := range []string{
+		"Programas que se despliegan", "Orders.API", "3 HTTP, 1 Consumidor", "servicio con interfaz", "shop/src/Orders/Orders.csproj:7",
+		"Dónde están los datos", "orders (compartido)", "Orders, Buyers", "billing/app/db.py:7",
+		"Datos compartidos", "Tabla compartida Orders: la escribe shop y la lee billing",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("the report lacks %q", want)
+		}
+	}
+	// One program per repo and no stores: nothing to add.
+	plain := Markdown(Build(context.Background(), fullInput()))
+	if strings.Contains(plain, "Programas que se despliegan") || strings.Contains(plain, "Datos compartidos") {
+		t.Error("empty sections were written")
+	}
+}

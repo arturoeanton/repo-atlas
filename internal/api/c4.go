@@ -60,6 +60,29 @@ func c4Export(c fiber.Ctx, m c4.Model, slug, format string) error {
 		c.Set("Content-Type", "text/plain; charset=utf-8")
 		c.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="c4-%s-%s.mmd"`, level, slugify(slug)))
 		return c.SendString(m.Mermaid(level, container))
+	case "svg":
+		// The level as it is drawn on screen (the PNG is rasterized from it
+		// in the browser).
+		level, container := c.Query("level", c4.LevelContainers), c.Query("container")
+		var v c4.View
+		title := "C4 · Contenedores"
+		switch level {
+		case c4.LevelContext:
+			v, title = m.Context(), "C4 · Contexto del sistema"
+		case c4.LevelComponents:
+			el, ok := m.Element(container)
+			if !ok || len(m.Components[container]) == 0 {
+				return fail(fiber.StatusNotFound, "el contenedor no existe o no tiene componentes")
+			}
+			v, title = m.ComponentsOf(container), "C4 · Componentes de "+el.Name
+		default:
+			level, v = c4.LevelContainers, m.ContainersView()
+		}
+		d := topologyDiagram(v.Graph())
+		d.Title = title
+		c.Set("Content-Type", "image/svg+xml")
+		c.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="c4-%s-%s.svg"`, level, slugify(slug)))
+		return c.SendString(SVG(d))
 	}
-	return fail(fiber.StatusBadRequest, "formato no soportado: usa format=structurizr o format=mermaid")
+	return fail(fiber.StatusBadRequest, "formato no soportado: usa format=structurizr, format=mermaid o format=svg")
 }
