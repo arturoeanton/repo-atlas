@@ -45,6 +45,7 @@ full-stack-fastapi-template AUD-EDGE repo:full-stack-fastapi-template -> ext:sen
 full-stack-fastapi-template AUD-EDGE repo:full-stack-fastapi-template -> infra:postgres/@full-stack-fastapi-template [sync/SQL/alta]
 full-stack-fastapi-template AUD-C4 c:full-stack-fastapi-template/backend -> ext:sentry [API] init
 full-stack-fastapi-template AUD-C4 c:full-stack-fastapi-template/backend -> infra:postgres/@full-stack-fastapi-template [SQL] SQL
+full-stack-fastapi-template AUD-C4 c:full-stack-fastapi-template/frontend -> c:full-stack-fastapi-template/backend [HTTP] POST /api/v1/login/access-token, POST /api/v1/login/test-token, POST /api/v1/password-recovery/{email}, …
 full-stack-fastapi-template AUD-C4 person:user -> c:full-stack-fastapi-template/frontend [HTTPS] usa
 full-stack-fastapi-template AUD-UNIT backend dir="backend" service (Dockerfile + pyproject.toml) entries=map[http:23] uses=[postgres sentry] ui=false
 full-stack-fastapi-template AUD-UNIT frontend dir="frontend" web (Dockerfile + package.json) entries=map[] uses=[] ui=true
@@ -84,22 +85,31 @@ microservices-demo AUD-UNIT shippingservice dir="src/shippingservice" service (p
 microservices-demo AUD-UNIT shoppingassistantservice dir="src/shoppingassistantservice" service (Dockerfile + requirements.txt) entries=map[http:1] uses=[] ui=false
 microservices-demo AUD-E map[grpc:15 http:18] type service
 microservices-demo AUD-FLOWS 33 with>1 step 22
-node-express-realworld-example-app AUD-EDGE repo:node-express-realworld-example-app -> infra:db/@node-express-realworld-example-app [sync/SQL/media]
-node-express-realworld-example-app AUD-C4 c:node-express-realworld-example-app -> infra:db/@node-express-realworld-example-app [SQL] SQL · article, comment, user, +1
+node-express-realworld-example-app AUD-EDGE repo:node-express-realworld-example-app -> infra:postgres/@node-express-realworld-example-app [sync/SQL/alta]
+node-express-realworld-example-app AUD-C4 c:node-express-realworld-example-app -> infra:postgres/@node-express-realworld-example-app [SQL] SQL · article, comment, user, +1
 node-express-realworld-example-app AUD-C4 person:user -> c:node-express-realworld-example-app [HTTPS] usa
-node-express-realworld-example-app AUD-UNIT node-express-realworld-example-app dir="" service (Dockerfile + package.json) entries=map[http:20] uses=[db] ui=false
+node-express-realworld-example-app AUD-UNIT node-express-realworld-example-app dir="" service (Dockerfile + package.json) entries=map[http:20] uses=[postgres] ui=false
 node-express-realworld-example-app AUD-E map[http:20] type monorepo
 node-express-realworld-example-app AUD-FLOWS 20 with>1 step 19
 bank-of-anthos AUD-EDGE repo:bank-of-anthos -> infra:postgres/@bank-of-anthos [sync/SQL/alta]
 bank-of-anthos AUD-C4 c:bank-of-anthos/contacts -> infra:postgres/@bank-of-anthos [SQL] SQL
+bank-of-anthos AUD-C4 c:bank-of-anthos/frontend -> c:bank-of-anthos/contacts [HTTP] POST /contacts/{}
+bank-of-anthos AUD-C4 c:bank-of-anthos/frontend -> c:bank-of-anthos/ledgerwriter [HTTP] POST /transactions
+bank-of-anthos AUD-C4 c:bank-of-anthos/frontend -> c:bank-of-anthos/userservice [HTTP] POST /login, POST /users
+bank-of-anthos AUD-C4 c:bank-of-anthos/ledgermonolith -> infra:postgres/@bank-of-anthos [SQL] SQL · TRANSACTIONS
+bank-of-anthos AUD-C4 c:bank-of-anthos/ledgerwriter -> infra:postgres/@bank-of-anthos [SQL] SQL · TRANSACTIONS
 bank-of-anthos AUD-C4 c:bank-of-anthos/userservice -> infra:postgres/@bank-of-anthos [SQL] SQL
 bank-of-anthos AUD-C4 person:user -> c:bank-of-anthos/frontend [HTTPS] usa
+bank-of-anthos AUD-UNIT balancereader dir="src/ledger/balancereader" service (Spring Boot (pom.xml)) entries=map[http:2] uses=[] ui=false
 bank-of-anthos AUD-UNIT contacts dir="src/accounts/contacts" service (Dockerfile + pyproject.toml) entries=map[http:4] uses=[postgres] ui=false
 bank-of-anthos AUD-UNIT frontend dir="src/frontend" service (Dockerfile + pyproject.toml) entries=map[http:11] uses=[] ui=true
+bank-of-anthos AUD-UNIT ledgermonolith dir="src/ledgermonolith" app (Spring Boot (pom.xml)) entries=map[] uses=[postgres] ui=false
+bank-of-anthos AUD-UNIT ledgerwriter dir="src/ledger/ledgerwriter" service (Spring Boot (pom.xml)) entries=map[http:1] uses=[postgres] ui=false
 bank-of-anthos AUD-UNIT loadgenerator dir="src/loadgenerator" app (Dockerfile + pyproject.toml) entries=map[] uses=[] ui=false
+bank-of-anthos AUD-UNIT transactionhistory dir="src/ledger/transactionhistory" service (Spring Boot (pom.xml)) entries=map[http:1] uses=[] ui=false
 bank-of-anthos AUD-UNIT userservice dir="src/accounts/userservice" service (Dockerfile + pyproject.toml) entries=map[http:3] uses=[postgres] ui=false
-bank-of-anthos AUD-E map[http:18] type monorepo
-bank-of-anthos AUD-FLOWS 18 with>1 step 8
+bank-of-anthos AUD-E map[http:22] type monorepo
+bank-of-anthos AUD-FLOWS 22 with>1 step 10
 opentelemetry-demo AUD-EDGE infra:kafka -> repo:opentelemetry-demo [async/Kafka/alta]
 opentelemetry-demo AUD-EDGE repo:opentelemetry-demo -> infra:postgres/@opentelemetry-demo [sync/SQL/alta]
 opentelemetry-demo AUD-EDGE repo:opentelemetry-demo -> infra:redis/@opentelemetry-demo [sync/Redis/alta]
@@ -116,6 +126,7 @@ opentelemetry-demo AUD-C4 c:opentelemetry-demo/frontend -> c:opentelemetry-demo/
 opentelemetry-demo AUD-C4 c:opentelemetry-demo/frontend -> c:opentelemetry-demo/checkout [gRPC] CheckoutService.PlaceOrder
 opentelemetry-demo AUD-C4 c:opentelemetry-demo/frontend -> c:opentelemetry-demo/product-catalog [gRPC] ProductCatalogService.GetProduct, ProductCatalogService.ListProducts, ProductCatalogService.GetProduct, …
 opentelemetry-demo AUD-C4 c:opentelemetry-demo/frontend -> c:opentelemetry-demo/recommendation [gRPC] RecommendationService.ListRecommendations
+opentelemetry-demo AUD-C4 c:opentelemetry-demo/frontend -> c:opentelemetry-demo/shipping [HTTP] POST /get-quote
 opentelemetry-demo AUD-C4 c:opentelemetry-demo/product-catalog -> infra:postgres/@opentelemetry-demo [SQL] SQL · products
 opentelemetry-demo AUD-C4 person:user -> c:opentelemetry-demo/frontend [HTTPS] usa
 opentelemetry-demo AUD-C4 person:user -> c:opentelemetry-demo/react-native-app [HTTPS] usa

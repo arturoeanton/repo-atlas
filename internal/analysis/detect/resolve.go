@@ -17,6 +17,10 @@ type Resolver struct {
 	depth  int
 	env    map[string]string
 	consts map[string][]model.Const // by name
+	// File is the file whose code is being read, and Declared what the
+	// deployment files declare for a variable read there.
+	File     string
+	Declared func(file, key string) string
 }
 
 // NewResolver indexes the constants of a repo.
@@ -31,6 +35,13 @@ func NewResolver(f model.Facts, cfg model.Config) *Resolver {
 var placeholderRe = regexp.MustCompile(`\$\{([A-Za-z0-9_.\-:]+?)(?::([^}]*))?\}`)
 
 func (r *Resolver) envValue(key string) (string, bool) {
+	// What the deployment declares for the program that reads it comes
+	// before what any other file of the repo says.
+	if r.Declared != nil && r.File != "" {
+		if v := r.Declared(r.File, key); v != "" {
+			return r.expand(v), true
+		}
+	}
 	if v, ok := r.env[key]; ok {
 		return r.expand(v), true
 	}
@@ -39,6 +50,19 @@ func (r *Resolver) envValue(key string) (string, bool) {
 		if alt != key {
 			if v, ok := r.env[alt]; ok {
 				return r.expand(v), true
+			}
+		}
+	}
+	// A setting the code assigns itself: app.config["ORDERS_URI"] = …
+	if r.depth < 4 {
+		for _, c := range r.consts[key] {
+			if c.Func == "" && (c.Kind != "env" || c.Value != key) {
+				r.depth++
+				v, ok := r.constValue(c)
+				r.depth--
+				if v != "" {
+					return v, ok
+				}
 			}
 		}
 	}
@@ -196,17 +220,12 @@ func (r *Resolver) Arg(a model.Arg, funcID string) (string, bool) {
 			sb.WriteString(v)
 		}
 		return sb.String(), all
-	case "call":
+	case "call", "other":
 		if k := symbols.EnvKey(a.Value); k != "" {
 			if v, ok := r.envValue(k); ok {
 				return v, true
-			}
-			return "${" + k + "}", false
-		}
-	case "other":
-		if k := symbols.EnvKey(a.Value); k != "" {
-			if v, ok := r.envValue(k); ok {
-				return v, true
+			} else if v != "" {
+				return v, false // known in part: «http://${ORDERS_ADDR}/orders»
 			}
 			return "${" + k + "}", false
 		}
@@ -238,6 +257,19 @@ func SplitURL(u string) (host, path, baseRef string) {
 	}
 	if i := strings.Index(u, "://"); i >= 0 {
 		rest := u[i+3:]
+		// «http://${ORDERS_ADDR}/orders»: the address is a variable, the
+		// route is written.
+		if strings.HasPrefix(rest, "${") {
+			if k := strings.Index(rest, "}"); k > 0 {
+				tail := rest[k+1:]
+				if j := strings.IndexAny(tail, "/?"); j >= 0 {
+					tail = tail[j:]
+				} else {
+					tail = "/"
+				}
+				return "", tail, rest[2:k]
+			}
+		}
 		j := strings.IndexAny(rest, "/?")
 		if j < 0 {
 			return stripPort(rest), "/", ""

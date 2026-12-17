@@ -142,6 +142,7 @@ func ExtractFileCtx(ctx context.Context, langKey, path string, src []byte) (fact
 	if e.timedOut {
 		return model.Facts{}, fmt.Errorf("%s: %w", path, ErrParseBudget)
 	}
+	e.facts.Consts = append(e.facts.Consts, settingConsts(path, src)...)
 	return e.facts, nil
 }
 
@@ -921,7 +922,14 @@ func (e *extractor) addConst(m match) {
 		return
 	}
 	c := model.Const{Name: name, Path: e.path, Line: line(n), Func: e.enclosingFunc(n.StartByte())}
-	if key := EnvKey(valText); key != "" && !strings.ContainsAny(strings.TrimSpace(valText), "\n") && len(valText) < 200 && !tmplStart.MatchString(strings.TrimSpace(valText)) {
+	pyKind, pyVal := "", ""
+	if strings.HasSuffix(e.path, ".py") && !isString {
+		pyKind, pyVal = formatTemplate(valText)
+	}
+	if pyKind == "template" && strings.ContainsAny(pyVal, "/:.") {
+		// '{}/{}'.format(base, id): a string built from other values
+		c.Kind, c.Value = "template", pyVal
+	} else if key := EnvKey(valText); key != "" && !strings.ContainsAny(strings.TrimSpace(valText), "\n") && len(valText) < 200 && !tmplStart.MatchString(strings.TrimSpace(valText)) {
 		c.Kind, c.Value = "env", key
 	} else if isString {
 		c.Kind, c.Value = "string", unquote(valText)

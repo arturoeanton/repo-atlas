@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -52,6 +53,17 @@ var skipDirs = map[string]bool{
 var SampleDirs = map[string]bool{
 	"testdata": true, "fixtures": true, "__fixtures__": true, "examples": true, "example": true,
 	"samples": true, "sample": true, "demo": true, "demos": true,
+}
+
+// jvmPackageRe: below a JVM source root every directory is a package, and a
+// package may well be called «samples» (com.acme.samples.bank).
+var jvmPackageRe = regexp.MustCompile(`(^|/)src/(main|test)/(java|kotlin|scala|groovy)/`)
+
+// IsSampleDir reports whether a directory of the repo (slash-separated,
+// relative) holds samples rather than the product's code.
+func IsSampleDir(rel string) bool {
+	rel = strings.Trim(rel, "/")
+	return SampleDirs[strings.ToLower(path.Base(rel))] && !jvmPackageRe.MatchString(rel+"/")
 }
 
 var langByExt = map[string]string{
@@ -101,7 +113,7 @@ func Walk(root string) (files []File, truncated bool, err error) {
 			return nil
 		}
 		if d.IsDir() {
-			if skipDirs[name] || SampleDirs[strings.ToLower(name)] || (strings.HasPrefix(name, ".") && name != ".github") ||
+			if skipDirs[name] || IsSampleDir(filepath.ToSlash(p[len(root):])) || (strings.HasPrefix(name, ".") && name != ".github") ||
 				strings.Count(p[len(root):], string(filepath.Separator)) > MaxDepth {
 				return filepath.SkipDir
 			}

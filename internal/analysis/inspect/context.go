@@ -42,8 +42,9 @@ func skipPath(p string) bool {
 	if symbols.IsTestPath(p) {
 		return true
 	}
-	for _, seg := range strings.Split(strings.ToLower(p), "/") {
-		if inventory.SampleDirs[seg] || seg == "vendor" || seg == "node_modules" || seg == "third_party" || seg == "generated" || seg == "__generated__" {
+	segs := strings.Split(strings.ToLower(p), "/")
+	for i, seg := range segs {
+		if i < len(segs)-1 && inventory.IsSampleDir(strings.Join(segs[:i+1], "/")) || seg == "vendor" || seg == "node_modules" || seg == "third_party" || seg == "generated" || seg == "__generated__" {
 			return true
 		}
 	}

@@ -72,12 +72,15 @@ type detector struct {
 	// classes by name and by base (inherited routes), built on first use
 	classByName map[string][]model.Class
 	subclasses  map[string][]model.Class
-	gen         map[string]bool   // path -> generated code (lazy)
-	busFiles    map[string]bool   // C# files that implement the repo's own bus (lazy)
-	csHTTP      map[string]string // C# typed HttpClient class -> registered address
-	csHTTPNamed map[string]string // C# named HttpClient -> registered address
-	grpcHost    map[string]string // gRPC service -> address its client is registered with
-	roots       []string          // directories that hold a manifest, longest first (lazy)
+	gen         map[string]bool      // path -> generated code (lazy)
+	busFiles    map[string]bool      // C# files that implement the repo's own bus (lazy)
+	jsInst      map[string]string    // JS client instance (axios.create…) -> its base address
+	jsWrap      map[string]jsWrapper // JS function that makes the request for its callers
+	jsGenBase   string               // base address given to the generated OpenAPI client
+	csHTTP      map[string]string    // C# typed HttpClient class -> registered address
+	csHTTPNamed map[string]string    // C# named HttpClient -> registered address
+	grpcHost    map[string]string    // gRPC service -> address its client is registered with
+	roots       []string             // directories that hold a manifest, longest first (lazy)
 }
 
 // generated reports whether a file is generated code (stubs, designers).
@@ -159,8 +162,10 @@ func Run(in Input) Result {
 	d.csEvents()
 	d.nextRoutes()
 	d.csRegistrations()
+	d.jsClients()
 	d.outbounds()
 	d.csClientHosts()
+	d.declaredEnv()
 	d.statusCodes()
 	sort.SliceStable(d.out.Entries, func(i, j int) bool {
 		a, b := d.out.Entries[i], d.out.Entries[j]
@@ -1017,6 +1022,11 @@ func (d *detector) dbKind() string {
 	if len(kinds) == 1 {
 		return kinds[0]
 	}
+	// What the ORM is configured with says the engine: Prisma's datasource
+	// provider, the dialect of Sequelize, TypeORM, Knex or Drizzle.
+	if k := d.ormProvider(); k != "" {
+		return k
+	}
 	for _, i := range d.in.Config.Infra {
 		switch i.Kind {
 		case "postgres", "mysql", "mongodb", "sqlserver":
@@ -1037,6 +1047,42 @@ func (d *detector) dbKind() string {
 	return "db"
 }
 
+var (
+	prismaProviderRe = regexp.MustCompile(`(?s)datasource\s+\w+\s*\{[^}]*?\bprovider\s*=\s*"(\w+)"`)
+	ormDialectRe     = regexp.MustCompile(`\b(?:dialect|client)\s*:\s*["'](postgres(?:ql)?|pg|mysql2?|mariadb|sqlite3?|better-sqlite3|mssql|mongodb|cockroachdb)["']|\btype\s*:\s*["'](postgres|mysql|mariadb|sqlite|better-sqlite3|mssql|mongodb|cockroachdb)["']`)
+	ormEngines       = map[string]string{"postgresql": "postgres", "postgres": "postgres", "pg": "postgres", "cockroachdb": "postgres", "mysql": "mysql", "mysql2": "mysql", "mariadb": "mysql",
+		"sqlite": "sqlite", "sqlite3": "sqlite", "better-sqlite3": "sqlite", "sqlserver": "sqlserver", "mssql": "sqlserver", "mongodb": "mongodb"}
+)
+
+// ormProvider returns the engine the repo's ORM configuration names, when
+// every configuration names the same one.
+func (d *detector) ormProvider() string {
+	found := map[string]bool{}
+	for p, b := range d.in.Sources {
+		if symbols.IsTestPath(p) {
+			continue
+		}
+		switch {
+		case strings.HasSuffix(p, ".prisma"):
+			if m := prismaProviderRe.FindSubmatch(b); m != nil {
+				found[ormEngines[strings.ToLower(string(m[1]))]] = true
+			}
+		case isJSPath(p) && len(b) < 200_000 && (bytes.Contains(b, []byte("dialect")) || bytes.Contains(b, []byte("DataSource")) || bytes.Contains(b, []byte("knex"))):
+			for _, m := range ormDialectRe.FindAllSubmatch(b, 5) {
+				found[ormEngines[strings.ToLower(string(m[1])+string(m[2]))]] = true
+			}
+		}
+	}
+	delete(found, "")
+	if len(found) != 1 {
+		return ""
+	}
+	for k := range found {
+		return k
+	}
+	return ""
+}
+
 func (d *detector) outbounds() {
 	repoDB := d.dbKind()
 	fileDB := map[string]string{}
@@ -1050,10 +1096,13 @@ func (d *detector) outbounds() {
 	}
 	ormModels := d.jsORMModels()
 	wrapper := d.localDBWrappers(repoDB)
+	d.res.Declared = d.declaredValue
+	defer func() { d.res.File = "" }()
 	for _, c := range d.in.Facts.Calls {
 		if f, ok := d.funcs[c.Func]; ok && f.Test {
 			continue
 		}
+		d.res.File = c.Path
 		recv := receiverOf(c.Callee)
 		ev := d.ev(c.Path, c.Line)
 		// gRPC client stubs
@@ -1237,8 +1286,16 @@ func (d *detector) httpCall(c model.Call, recv string) (model.Outbound, bool) {
 	var urlArg *model.Arg
 	jq := false
 	method := ""
+	prefix := ""
 	lname := c.Name
+	var own model.Arg
+	ownOK := false
+	if isJSPath(c.Path) {
+		own, method, prefix, ownOK = d.jsClientCall(c, recv)
+	}
 	switch {
+	case ownOK:
+		urlArg = &own
 	case c.Callee == "fetch" || c.Callee == "window.fetch" || c.Callee == "globalThis.fetch":
 		if len(c.Args) == 0 {
 			return model.Outbound{}, false
@@ -1264,6 +1321,9 @@ func (d *detector) httpCall(c model.Call, recv string) (model.Outbound, bool) {
 		urlArg = &c.Args[0]
 		method = httpVerbs[strings.ToLower(lname)]
 		if method == "" {
+			if c.Callee != "axios" && lname != "request" {
+				return model.Outbound{}, false // axios.create(…), axios.isAxiosError(…)
+			}
 			method = "GET"
 		}
 	case strings.HasSuffix(c.Path, ".go") && recv == "http" && (lname == "Get" || lname == "Post" || lname == "Head" || lname == "PostForm"):
@@ -1291,6 +1351,11 @@ func (d *detector) httpCall(c model.Call, recv string) (model.Outbound, bool) {
 			return model.Outbound{}, false
 		}
 		urlArg = &c.Args[0]
+		for i := range c.Args {
+			if c.Args[i].Key == "url" {
+				urlArg = &c.Args[i] // requests.post(json=body, url=…)
+			}
+		}
 		method = httpVerbs[lname]
 	case strings.HasSuffix(c.Path, ".java") && strings.Contains(strings.ToLower(recv), "resttemplate") && httpNames[lname] != "" || lname == "exchange" && strings.Contains(strings.ToLower(recv), "resttemplate"):
 		if len(c.Args) == 0 {
@@ -1324,6 +1389,15 @@ func (d *detector) httpCall(c model.Call, recv string) (model.Outbound, bool) {
 	u, ok := d.res.Arg(*urlArg, c.Func)
 	if u == "" {
 		return model.Outbound{}, false
+	}
+	if prefix != "" && !strings.Contains(u, "://") && !strings.HasPrefix(u, "${") {
+		u = strings.TrimRight(prefix, "/") + "/" + strings.TrimLeft(u, "/")
+		ok = ok && !strings.Contains(prefix, "${")
+	}
+	if isJSPath(c.Path) {
+		if w := d.jsWrap[d.funcs[c.Func].Name]; w.fn == c.Func && w.fn != "" && strings.Contains(u, "${"+w.param+"}") {
+			return model.Outbound{}, false // the wrapper itself: its callers make the calls
+		}
 	}
 	// .NET HttpClient with a BaseAddress takes relative routes: «query»,
 	// «orders/{id}» are /query and /orders/{id} on that base.

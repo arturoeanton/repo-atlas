@@ -93,3 +93,33 @@ func TestGoMains(t *testing.T) {
 		"worker|cmd/worker|worker|map[consumer:1]|[kafka postgres]",
 	)
 }
+
+// A build file that says it builds a program to run is a deployable, with
+// no Dockerfile: Spring Boot, a start script, Django.
+func TestProgramsDeclaredByTheirManifest(t *testing.T) {
+	files := map[string]string{
+		"ledger/pom.xml":           `<project><build><plugins><plugin><artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build></project>`,
+		"lib/pom.xml":              `<project><artifactId>shared-lib</artifactId></project>`,
+		"api/package.json":         `{"scripts":{"start":"node dist/server.js"},"dependencies":{"express":"^5"}}`,
+		"docs/package.json":        `{"scripts":{"start":"docusaurus start"}}`,
+		"tools/package.json":       `{"scripts":{"build":"tsc"}}`,
+		"admin/requirements.txt":   "django\n",
+		"admin/manage.py":          "import django\n",
+		"scripts/requirements.txt": "requests\n",
+	}
+	got := Units(Input{
+		Repo: "bank",
+		Inv: model.Inventory{Manifests: []string{"ledger/pom.xml", "lib/pom.xml", "api/package.json", "docs/package.json", "tools/package.json",
+			"admin/requirements.txt", "scripts/requirements.txt"}},
+		Entries: []model.Entry{
+			{Kind: model.EntryHTTP, Evidence: ev("ledger/src/main/java/com/acme/samples/LedgerController.java")},
+			{Kind: model.EntryHTTP, Evidence: ev("api/src/routes.ts")},
+		},
+		Read: func(p string) []byte { return []byte(files[p]) },
+	})
+	check(t, got,
+		"admin|admin|app|map[]|[]",
+		"api|api|service|map[http:1]|[]",
+		"ledger|ledger|service|map[http:1]|[]",
+	)
+}
