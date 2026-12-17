@@ -161,6 +161,10 @@ func TestCSLib(t *testing.T) {
 		{"TemporalClient", "TemporalClient", []string{"Temporalio.Client"}, "temporal"},
 		{"IDatabase", "IDatabase", []string{"StackExchange.Redis"}, "redis"},
 		{"System.Net.Mail.SmtpClient", "SmtpClient", nil, "smtp"},
+		// resolved from the package's assembly: the namespace decides alone
+		{"Azure.Messaging.ServiceBus.ServiceBusSender", "ServiceBusSender", nil, "servicebus"},
+		{"Temporalio.Workflows.Workflow", "Workflow", nil, "temporal"},
+		{"Polly.Retry.RetryPolicy", "RetryPolicy", []string{"StackExchange.Redis"}, ""},
 		// a package type next to an SDK's using is not that SDK's
 		{"IRepositoryClient", "IRepositoryClient", []string{"Azure.Messaging.ServiceBus", "Siigo.Library.Contracts"}, ""},
 	}

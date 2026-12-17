@@ -262,7 +262,7 @@ var csKnownTypes = map[string]string{
 
 var (
 	camelWordRe  = regexp.MustCompile(`[A-Z][a-z0-9]+|[A-Z]+(?:[A-Z][a-z]|$)?`)
-	csPlumbingRe = regexp.MustCompile(`^(?:Dispose|Close|ToString|Equals|GetHashCode|ConfigureAwait|Build|With[A-Z]|Create(?:Sender|Processor|Receiver|SessionProcessor|Client)|Get(?:Database|Collection|Container|Server|Subscriber|\w*Client|\w*Reference|\w*Handle)$|As[A-Z]|Start(?:Processing|Async$)|Stop)`)
+	csPlumbingRe = regexp.MustCompile(`^(?:Create$|Dispose|Close|ToString|Equals|GetHashCode|ConfigureAwait|Build|With[A-Z]|Create(?:Sender|Processor|Receiver|SessionProcessor|Client)|Get(?:Database|Collection|Container|Server|Subscriber|\w*Client|\w*Reference|\w*Handle)$|As[A-Z]|Start(?:Processing|Async$)|Stop)`)
 )
 
 // csLib is the catalogued library a C# call's receiver belongs to. Roslyn
@@ -272,9 +272,8 @@ var (
 // («ServiceBusSender» with «using Azure.Messaging.ServiceBus»).
 func csLib(recvFull, recv string, usings []string) (sdk.Lib, bool) {
 	if i := strings.LastIndexByte(recvFull, '.'); i > 0 {
-		if l, ok := sdk.Lookup(recvFull[:i]); ok {
-			return l, true
-		}
+		// The type is resolved: its namespace decides, and nothing else.
+		return sdk.Lookup(recvFull[:i])
 	}
 	if recv == "" {
 		return sdk.Lib{}, false

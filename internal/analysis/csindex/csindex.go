@@ -24,7 +24,7 @@ import (
 const (
 	KindRepo      = "repo"      // declared in the repo's own source
 	KindFramework = "framework" // from the .NET runtime / ASP.NET Core
-	KindExternal  = "external"  // from a package (unresolved without restore)
+	KindExternal  = "external"  // from a package: RecvFull has its namespace when the package was referenced
 )
 
 // Call is what Roslyn knows about one member call «x.Method(…)».
@@ -161,13 +161,29 @@ var ErrUnavailable = errors.New("repoatlas-csindex no está disponible (make csi
 // Run indexes dir with bin. The tool runs with a minimal environment (no
 // secrets), in its own process group, killed at the timeout, with a capped
 // output.
-func Run(ctx context.Context, bin, dir string) (*Index, error) {
+//
+// refs are assemblies to bind against besides the runtime (the public SDK
+// packages of the repo): they are read as metadata, never loaded.
+func Run(ctx context.Context, bin, dir string, refs ...string) (*Index, error) {
 	if bin == "" {
 		return nil, ErrUnavailable
 	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, dir)
+	args := []string{dir}
+	if len(refs) > 0 {
+		f, err := os.CreateTemp("", "csindex-refs-*.txt")
+		if err != nil {
+			return nil, err
+		}
+		defer os.Remove(f.Name()) //nolint:errcheck // a temporary list
+		_, err = f.WriteString(strings.Join(refs, "\n") + "\n")
+		if cerr := f.Close(); err != nil || cerr != nil {
+			return nil, errors.Join(err, cerr)
+		}
+		args = append(args, "--refs", f.Name())
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = os.TempDir()
 	cmd.Env = env()
 	gitexec.ProcessGroup(cmd)
