@@ -26,6 +26,11 @@ func (d *detector) goLib(c model.Call) (lib sdk.Lib, pkgCall, ok bool) {
 	}
 	fn := d.funcs[c.Func]
 	if e, found := d.gt.ExtType(c.Path, fn.Name, fn.Class, c.Callee); found {
+		if sdkHelperPkg(e.Pkg) {
+			// options.Find().SetLimit(…), bson, types: values that describe a
+			// request, not the client that sends it.
+			return sdk.Lib{}, false, false
+		}
 		lib, ok = sdk.Lookup(e.Pkg)
 		return lib, false, ok
 	}
@@ -69,8 +74,10 @@ var (
 // sdkHelperPkg reports whether an import is a helper package of an SDK
 // (request builders, models), not its client.
 func sdkHelperPkg(imp string) bool {
-	for _, seg := range []string{"/helpers/", "/types", "/models", "/model", "/option", "/param", "/shared"} {
-		if strings.Contains(imp+"/", seg+"/") || strings.Contains(imp, seg) && seg == "/helpers/" {
+	for _, seg := range strings.Split(imp, "/") {
+		switch seg {
+		case "helpers", "types", "models", "model", "option", "options", "param", "params", "shared", "bson", "primitive",
+			"readpref", "writeconcern", "readconcern", "credentials", "config", "expression", "attributevalue", "manager":
 			return true
 		}
 	}
@@ -255,7 +262,7 @@ var csKnownTypes = map[string]string{
 
 var (
 	camelWordRe  = regexp.MustCompile(`[A-Z][a-z0-9]+|[A-Z]+(?:[A-Z][a-z]|$)?`)
-	csPlumbingRe = regexp.MustCompile(`^(?:Dispose|Close|ToString|Equals|GetHashCode|ConfigureAwait|Build|With[A-Z]|Create(?:Sender|Processor|Receiver|SessionProcessor|Client)|Get(?:Database|Collection|Container|Server|Subscriber|\w*Client|\w*Reference)$|As[A-Z]|Start(?:Processing|Async$)|Stop)`)
+	csPlumbingRe = regexp.MustCompile(`^(?:Dispose|Close|ToString|Equals|GetHashCode|ConfigureAwait|Build|With[A-Z]|Create(?:Sender|Processor|Receiver|SessionProcessor|Client)|Get(?:Database|Collection|Container|Server|Subscriber|\w*Client|\w*Reference|\w*Handle)$|As[A-Z]|Start(?:Processing|Async$)|Stop)`)
 )
 
 // csLib is the catalogued library a C# call's receiver belongs to. Roslyn

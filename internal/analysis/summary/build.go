@@ -654,7 +654,7 @@ func (b *builder) exposes() Exposes {
 			if len(x.Topics) < 4 {
 				x.Topics = append(x.Topics, Fact{Label: e.Topic, Detail: e.Broker, Category: "broker", Evidence: b.ev(e.Evidence.Path, e.Evidence.Line)})
 			}
-		case model.EntryCron:
+		case model.EntryCron, model.EntryJob:
 			x.Crons++
 			if len(x.Jobs) < 4 {
 				x.Jobs = append(x.Jobs, Fact{Label: orStr(e.Handler, e.Schedule), Detail: e.Schedule, Category: "worker", Evidence: b.ev(e.Evidence.Path, e.Evidence.Line)})
@@ -1093,7 +1093,7 @@ func (b *builder) kind(c Card) (kind, lbl, reason string, ev *model.Evidence) {
 	case c.Exposes.HTTP+c.Exposes.GRPC > 0:
 		return KindBackend, "Servicio backend", "expone rutas HTTP o servicios gRPC", firstEntry(model.EntryHTTP, model.EntryGRPC)
 	case c.Exposes.Consumers+c.Exposes.Crons > 0:
-		return KindWorker, "Worker", "solo consume mensajes o ejecuta tareas programadas", firstEntry(model.EntryConsumer, model.EntryCron)
+		return KindWorker, "Worker", "solo consume mensajes o ejecuta tareas programadas", firstEntry(model.EntryConsumer, model.EntryCron, model.EntryJob)
 	case c.Exposes.CLI > 0 || hasCat("cli") != nil:
 		if len(c.Exposes.Commands) > 0 {
 			x := c.Exposes.Commands[0].Evidence

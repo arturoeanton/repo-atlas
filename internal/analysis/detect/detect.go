@@ -101,6 +101,7 @@ func Run(in Input) Result {
 	d.callEntries()
 	d.aspnetConventional()
 	d.massTransitConsumers()
+	d.backgroundJobs()
 	d.grpcServers()
 	d.nextRoutes()
 	d.outbounds()
@@ -334,6 +335,11 @@ func (d *detector) annotationEntries() {
 				continue
 			}
 			d.addEntry(model.Entry{Kind: model.EntryConsumer, Topic: topic, Broker: broker, Handler: handler, HandlerFunc: a.TargetFunc, Evidence: ev})
+		// Temporal: the method a workflow runs, an activity it calls.
+		case "WorkflowRun", "WorkflowMethod", "workflow.run":
+			d.addEntry(model.Entry{Kind: model.EntryJob, Schedule: "workflow de Temporal", Handler: jobName(a.Class, handler), HandlerFunc: a.TargetFunc, Evidence: ev})
+		case "Activity", "ActivityMethod", "activity.defn":
+			d.addEntry(model.Entry{Kind: model.EntryJob, Schedule: "actividad de Temporal", Handler: jobName(a.Class, handler), HandlerFunc: a.TargetFunc, Evidence: ev})
 		// Crons
 		case "Scheduled", "Cron":
 			sched, _ := firstString(d.res, a.Args, a.TargetFunc, "cron", "")
@@ -635,11 +641,13 @@ func (d *detector) callEntries() {
 			}
 		case c.Name == "KafkaConsumer" || c.Name == "AIOKafkaConsumer" || (c.Name == "NewReader" && strings.Contains(c.Callee, "kafka")):
 			for _, t := range d.topics(c) {
-				d.addEntry(model.Entry{Kind: model.EntryConsumer, Topic: t, Broker: "kafka", Handler: d.funcName(c.Func), HandlerFunc: c.Func, Evidence: ev})
+				h, hf := d.consumerHandler(c)
+				d.addEntry(model.Entry{Kind: model.EntryConsumer, Topic: t, Broker: "kafka", Handler: h, HandlerFunc: hf, Evidence: ev})
 			}
 		case c.Name == "BasicConsume" || c.Name == "basic_consume" || c.Name == "consume" && strings.Contains(strings.ToLower(recv), "channel"):
 			for _, t := range d.topics(c) {
-				d.addEntry(model.Entry{Kind: model.EntryConsumer, Topic: t, Broker: "rabbitmq", Handler: d.funcName(c.Func), HandlerFunc: c.Func, Evidence: ev})
+				h, hf := d.consumerHandler(c)
+				d.addEntry(model.Entry{Kind: model.EntryConsumer, Topic: t, Broker: "rabbitmq", Handler: h, HandlerFunc: hf, Evidence: ev})
 			}
 		// Crons: scheduler.add_job(fn, "cron", hour=2), c.AddFunc("0 2 * * *", fn), cron.schedule("...", fn)
 		case c.Name == "add_job" && len(c.Args) >= 2:

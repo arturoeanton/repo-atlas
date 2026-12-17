@@ -487,3 +487,26 @@ func (g *Index) ExtType(p, fn, recv, callee string) (Ext, bool) {
 	}
 	return Ext{}, false
 }
+
+// PackageOf says what package the name pkg stands for in file p when the
+// function fn (receiver type recv) writes «pkg.F(…)»: a directory of this
+// repo, or an external package (dir ""). ok is false when pkg is not an
+// import there, or a local of that name shadows it.
+func (g *Index) PackageOf(p, fn, recv, pkg string) (dir string, external, ok bool) {
+	if g == nil {
+		return "", false, false
+	}
+	imp := g.ext.imports[p][pkg]
+	if imp == "" {
+		return "", false, false
+	}
+	key := localKey(p, fn, recv)
+	if g.locals[key][pkg] != "" {
+		return "", false, false
+	}
+	if _, shadow := g.ext.locals[key][pkg]; shadow {
+		return "", false, false
+	}
+	d := g.ext.ownDir(imp)
+	return d, d == "", true
+}

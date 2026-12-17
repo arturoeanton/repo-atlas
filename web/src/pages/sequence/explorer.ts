@@ -30,7 +30,7 @@ export interface EndpointFilters {
 
 export const emptyFilters: EndpointFilters = { q: '', repo: '', method: '', kind: '', crossOnly: false }
 
-const KIND_METHOD: Record<string, string> = { grpc: 'gRPC', consumer: 'EVENTO', cron: 'CRON' }
+const KIND_METHOD: Record<string, string> = { grpc: 'gRPC', consumer: 'EVENTO', cron: 'CRON', job: 'TAREA' }
 
 /** Derives the endpoint row of a flow (older analyses only have the trigger). */
 export function endpointOf(f: FlowSummary): Endpoint {
@@ -44,6 +44,7 @@ export function endpointOf(f: FlowSummary): Endpoint {
   if (f.kind === 'grpc') { method = 'gRPC'; path = path || t.replace(/ · gRPC$/, '') }
   if (f.kind === 'consumer') path = t.replace(/^consume /, '')
   if (f.kind === 'cron') path = t.replace(/^cron · /, '')
+  if (f.kind === 'job') { method = 'TAREA'; path = t }
   const repo = f.repo || f.repos?.[0] || '—'
   const nRepos = f.repos?.length ?? 0
   const crossRepos = (f.cross_repo ?? nRepos > 1) ? nRepos : 0
@@ -120,4 +121,4 @@ export function methodTone(m: string): { bg: string; fg: string } {
   }
 }
 
-export const KIND_LABEL: Record<string, string> = { http: 'HTTP', grpc: 'gRPC', consumer: 'Evento', cron: 'Cron' }
+export const KIND_LABEL: Record<string, string> = { http: 'HTTP', grpc: 'gRPC', consumer: 'Evento', cron: 'Cron', job: 'Tarea' }

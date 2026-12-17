@@ -539,6 +539,9 @@ func (d *detector) gorillaMethods(c model.Call) []string {
 // an identifier, a method reference (h::list), a factory call
 // (Create(rt.Endpoint), MetricsHandler(m)) or a wrapper (http.HandlerFunc(x)).
 func (d *detector) handlerOf(a model.Arg) string {
+	if a.Kind == "other" && goGenericCallRe.MatchString(strings.TrimSpace(a.Value)) {
+		a.Kind = "call"
+	}
 	switch a.Kind {
 	case "ident":
 		return lastSeg(a.Value)
@@ -552,7 +555,7 @@ func (d *detector) handlerOf(a model.Arg) string {
 		if i <= 0 {
 			return ""
 		}
-		name := lastSeg(v[:i])
+		name := lastSeg(goGenericRe.ReplaceAllString(v[:i], ""))
 		if len(d.byName[strings.ToLower(name)]) > 0 {
 			return name
 		}
@@ -566,6 +569,13 @@ func (d *detector) handlerOf(a model.Arg) string {
 
 var identRe = regexp.MustCompile(`^[A-Za-z_][\w.]*$`)
 
+// goGenericRe matches the type arguments of a generic call:
+// «api.GetElements[model.Template]».
+// goGenericCallRe matches a call with type arguments: F[T](args).
+var goGenericCallRe = regexp.MustCompile(`^[A-Za-z_][\w.]*\[[^\[\]()]*\]\(.*\)$`)
+
+var goGenericRe = regexp.MustCompile(`\[[^\[\]()]*\]$`)
+
 // goHandlerFunc resolves a Go handler expression through declared types:
 // "s.projects.Create" is the Create method of the type of field projects of
 // the receiver, "h.Get" the method of the parameter's type. Several handler
@@ -574,8 +584,21 @@ var identRe = regexp.MustCompile(`^[A-Za-z_][\w.]*$`)
 // returns "" when the types don't decide (findFunc then applies).
 func (d *detector) goHandlerFunc(c model.Call, a model.Arg) string {
 	expr := strings.TrimPrefix(strings.TrimSpace(a.Value), "&")
-	if a.Kind == "call" { // http.HandlerFunc(h.X), mw(h.X)
+	if a.Kind == "other" && goGenericCallRe.MatchString(expr) {
+		a.Kind = "call"
+	}
+	if a.Kind == "call" {
 		if i := strings.Index(expr, "("); i > 0 && strings.HasSuffix(expr, ")") {
+			// A factory of this repo that returns the handler:
+			// api.GetElements[model.Template](data.CollectionTemplate),
+			// h.Create(rt.Endpoint). Its body is the handler's.
+			factory := goGenericRe.ReplaceAllString(expr[:i], "")
+			if identRe.MatchString(factory) && strings.Contains(factory, ".") {
+				if id := d.goHandlerFunc(c, model.Arg{Kind: "ident", Value: factory}); id != "" {
+					return id
+				}
+			}
+			// A wrapper: http.HandlerFunc(h.X), mw(h.X).
 			inner := strings.TrimSpace(expr[i+1 : len(expr)-1])
 			if identRe.MatchString(inner) && strings.Contains(inner, ".") {
 				expr = inner
