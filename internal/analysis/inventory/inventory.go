@@ -420,6 +420,8 @@ func Run(root string) (Result, error) {
 			inv.Compose = append(inv.Compose, f.Rel)
 		case lower == "chart.yaml":
 			inv.Helm = append(inv.Helm, f.Rel)
+		case strings.HasSuffix(lower, ".tf") && !strings.Contains(f.Rel, ".terraform/"):
+			inv.Terraform = append(inv.Terraform, f.Rel)
 		case lower == "codeowners":
 			inv.CodeOwners = append(inv.CodeOwners, ParseCodeOwners(b)...)
 		}
@@ -441,7 +443,7 @@ func Run(root string) (Result, error) {
 				inv.Helm = append(inv.Helm, f.Rel)
 			}
 		}
-		if isConfigFile(f.Rel) || symbols.LangKeyForPath(f.Rel) != "" || ext == ".proto" || ext == ".sql" || ext == ".prisma" || isDataMappingXML(lower, b) || manifestNames[base] ||
+		if isConfigFile(f.Rel) || strings.HasSuffix(lower, ".tf") || symbols.LangKeyForPath(f.Rel) != "" || ext == ".proto" || ext == ".sql" || ext == ".prisma" || isDataMappingXML(lower, b) || manifestNames[base] ||
 			strings.HasSuffix(lower, ".csproj") || strings.HasSuffix(lower, ".sln") || strings.HasSuffix(lower, ".slnx") || lower == "codeowners" ||
 			strings.HasPrefix(lower, "requirements") || endpointJSON(ext, b) {
 			switch {

@@ -198,6 +198,14 @@ En cualquier vista de un workspace, **Exportar informe** (arriba a la derecha) b
 
 Los diagramas por vista (SVG, PNG, Mermaid) siguen en **Exportar**.
 
+## Despliegue declarado: compose, Kubernetes, Helm y Terraform
+
+Lo que el repo declara para desplegarse se lee como datos (nunca se aplica ni se ejecuta):
+
+- **docker-compose y manifiestos de Kubernetes**: programas, imágenes, variables de entorno y ConfigMaps.
+- **Charts de Helm**: los templates se leen con el `values.yaml` del propio chart: `{{ .Values.a.b }}` toma el valor declarado, los bloques `if`/`else` se muestran u ocultan según esos valores y el nombre de la release es el del chart. Lo que depende de valores que el chart no trae queda vacío.
+- **Terraform** (`.tf`): bases, cachés, colas, brokers y buckets gestionados (`aws_db_instance`, `google_sql_database_instance`, `google_redis_instance`, `aws_sqs_queue`, `aws_s3_bucket`, `aws_msk_cluster`, sus equivalentes de Azure…) pasan a la infraestructura declarada del repo, con el archivo y la línea del recurso.
+
 ## Métricas: qué sale de dónde
 
 La vista de Métricas dice, arriba, de qué fuente sale cada grupo y si el análisis la tuvo (`Disponible`, `Parcial`, `Sin conexión`, `Sin datos`):
