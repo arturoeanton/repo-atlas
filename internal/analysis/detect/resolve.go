@@ -5,6 +5,7 @@
 package detect
 
 import (
+	"path"
 	"regexp"
 	"strings"
 
@@ -17,6 +18,8 @@ type Resolver struct {
 	depth  int
 	env    map[string]string
 	consts map[string][]model.Const // by name
+	// classes: file -> the classes it declares, lowercased.
+	classes map[string]map[string]bool
 	// File is the file whose code is being read, and Declared what the
 	// deployment files declare for a variable read there.
 	File     string
@@ -54,7 +57,13 @@ func (r *Resolver) noteDefault(v, key string) {
 
 // NewResolver indexes the constants of a repo.
 func NewResolver(f model.Facts, cfg model.Config) *Resolver {
-	r := &Resolver{env: cfg.Env, consts: map[string][]model.Const{}}
+	r := &Resolver{env: cfg.Env, consts: map[string][]model.Const{}, classes: map[string]map[string]bool{}}
+	for _, c := range f.Classes {
+		if r.classes[c.Path] == nil {
+			r.classes[c.Path] = map[string]bool{}
+		}
+		r.classes[c.Path][strings.ToLower(c.Name)] = true
+	}
 	for _, c := range f.Consts {
 		r.consts[c.Name] = append(r.consts[c.Name], c)
 	}
@@ -141,7 +150,10 @@ func (r *Resolver) Ident(name, funcID string) (string, bool) {
 			if c.Func != "" && c.Func == funcID && !member {
 				return r.constValue(c)
 			}
-			if c.Func == "" && global == nil {
+			// «_options.Value.BaseUrl» is not the «BaseUrl» another class
+			// of the repo declares: a constant of another file is reached
+			// through its owner («Config.BaseUrl», «settings.API_URL»).
+			if c.Func == "" && global == nil && (!member || r.owner(name, c.Path)) {
 				global = &cs[i]
 			}
 			if c.Func == "" && local == nil && file != "" && c.Path == file {
@@ -170,6 +182,26 @@ func (r *Resolver) Ident(name, funcID string) (string, bool) {
 		}
 	}
 	return partial, false
+}
+
+// owner reports whether the qualifier of «Owner.name» is what holds the
+// constants of a file: a class it declares, the file itself (a module of
+// Python or JavaScript) or its directory (a package of Go).
+func (r *Resolver) owner(name, file string) bool {
+	i := strings.LastIndexAny(name, ".:")
+	if i <= 0 {
+		return false
+	}
+	q := strings.ToLower(strings.TrimLeft(lastSeg(strings.TrimRight(name[:i], ":.")), "_"))
+	if q == "" {
+		return false
+	}
+	if q == "this" || q == "self" || r.classes[file][q] {
+		return true
+	}
+	dir, base := path.Split(file)
+	stem := strings.ToLower(strings.TrimSuffix(base, path.Ext(base)))
+	return q == stem || q == strings.ToLower(path.Base(strings.TrimRight(dir, "/")))
 }
 
 // dartConstOwner reports whether the qualifier of «Owner.name» can hold a

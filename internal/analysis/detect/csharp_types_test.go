@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"sort"
 	"testing"
 
 	"github.com/arturoeanton/repo-atlas/internal/analysis/csindex"
@@ -99,5 +100,41 @@ func TestRoslynDbContextBase(t *testing.T) {
 	}
 	if v, _ := csClassify(csindex.Call{Name: "QueryAsync", Recv: "Store", RecvKind: "repo"}); v != csOwnCode {
 		t.Fatalf("tipo propio: %v", v)
+	}
+}
+
+// Once a type is known to be a client of a package, every call on it is a
+// call to the service behind it, whatever the method is named; what is
+// chained on the result is not.
+func TestRoslynEveryCallOnAClient(t *testing.T) {
+	files := map[string]string{
+		"Controllers/CostCentersController.cs": acmeController,
+		"Controllers/Other.cs":                 acmeController,
+		"Services/PaymentMethods.cs": `public class PaymentMethods {
+    private readonly IRepositoryClient _repo;
+    public async Task<object> Get(string id, CancellationToken ct) {
+        var req = RepositoryClientExtensions.BuildQuery("catalog", "obtener_forma_pago", null);
+        var rows = (await _repo.QueryReferenceAsync(req, ct)).DataAsList();
+        return rows;
+    }
+}`,
+	}
+	r := runSrcWith(t, files, withIndex(t, `{"version":1,"files":3,"calls":[
+		{"path":"Controllers/CostCentersController.cs","line":9,"name":"QueryAsync","recv":"IRepositoryClient","recv_kind":"external","usings":["Acme.Library.Contracts.Persistence.Transport"]},
+		{"path":"Controllers/Other.cs","line":9,"name":"QueryAsync","recv":"IRepositoryClient","recv_kind":"external","usings":["Acme.Library.Contracts.Persistence.Transport"]},
+		{"path":"Services/PaymentMethods.cs","line":5,"name":"QueryReferenceAsync","recv":"IRepositoryClient","recv_kind":"external","usings":["Acme.Library.Contracts.Persistence.Transport"]},
+		{"path":"Services/PaymentMethods.cs","line":5,"name":"DataAsList","recv":"RepositoryResponse","recv_kind":"external","usings":["Acme.Library.Contracts.Persistence.Transport"]}]}`))
+	var got []string
+	for _, cc := range r.ClientCalls {
+		got = append(got, cc.Type+"."+cc.Method+" @ "+cc.Evidence.Path)
+	}
+	sort.Strings(got)
+	wantSet(t, got,
+		"IRepositoryClient.QueryAsync @ Controllers/CostCentersController.cs",
+		"IRepositoryClient.QueryAsync @ Controllers/Other.cs",
+		"IRepositoryClient.QueryReferenceAsync @ Services/PaymentMethods.cs",
+	)
+	if len(r.Clients) != 1 || r.Clients[0].Calls != 3 {
+		t.Fatalf("clientes: %+v", r.Clients)
 	}
 }

@@ -1055,6 +1055,8 @@ func (b *builder) external(self string, o model.Outbound) {
 		id, label = xid, xlabel
 		if o.System != "" {
 			sub = "sistema externo · SDK"
+		} else if host == "" {
+			sub = "dirección en la configuración · " + o.BaseRef
 		} else if xlabel != host {
 			sub = host
 		}

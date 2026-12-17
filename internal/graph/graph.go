@@ -240,6 +240,13 @@ func External(o model.Outbound) (id, label string, ok bool) {
 	if i := strings.LastIndexByte(h, ':'); i > 0 && !strings.Contains(h, "]") {
 		h = h[:i]
 	}
+	if h == "" {
+		// The address is a setting of the program («InventoryApi:BaseUrl»):
+		// the service that setting names.
+		if sec, ok := SettingService(o.BaseRef); ok {
+			return ExternalNodeID("cfg:" + strings.ToLower(sec)), sec, true
+		}
+	}
 	if h == "" || !strings.Contains(h, ".") || strings.ContainsAny(h, "{}$ ") || ipRe.MatchString(h) || h == "localhost" {
 		return "", "", false
 	}
@@ -252,6 +259,19 @@ func External(o model.Outbound) (id, label string, ok bool) {
 		return ExternalNodeID(k), sdk.Label(k), true
 	}
 	return ExternalNodeID(h), h, true
+}
+
+var settingKeyRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*(?::[A-Za-z0-9_]+)+$`)
+
+// SettingService returns the section of a settings key that holds the
+// address of a service («InventoryApi:BaseUrl» → InventoryApi,
+// «Services:Orders:Url» → Orders).
+func SettingService(key string) (string, bool) {
+	if !settingKeyRe.MatchString(key) {
+		return "", false
+	}
+	p := strings.Split(key, ":")
+	return p[len(p)-2], true
 }
 
 func routeMatch(entry, out string) bool {
@@ -487,6 +507,11 @@ func Build(repos []model.RepoResult) Topology {
 							xc = model.ConfMedium
 						}
 						e := addEdge(from, id, EdgeSync, proto, proto, xc, o.Evidence)
+						if _, cfg := SettingService(o.BaseRef); cfg && o.Host == "" && o.System == "" {
+							if note := "dirección en la configuración: " + o.BaseRef; !contains(e.Notes, note) && len(e.Notes) < 4 {
+								e.Notes = append(e.Notes, note)
+							}
+						}
 						if note := "dirección tomada del " + o.HostFrom; o.HostFrom != "" && !contains(e.Notes, note) && len(e.Notes) < 4 {
 							e.Notes = append(e.Notes, note)
 						}
