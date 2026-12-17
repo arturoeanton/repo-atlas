@@ -235,7 +235,8 @@ func (d *detector) messagingEntry(c model.Call, recv string, ev model.Evidence) 
 			if t == "" || strings.Contains(t, " ") {
 				continue
 			}
-			d.addEntry(model.Entry{Kind: model.EntryConsumer, Topic: t, Broker: broker, Handler: d.funcName(c.Func), HandlerFunc: c.Func, Evidence: ev})
+			h, hf := d.consumerHandler(c)
+			d.addEntry(model.Entry{Kind: model.EntryConsumer, Topic: t, Broker: broker, Handler: h, HandlerFunc: hf, Evidence: ev})
 			n++
 		}
 		return n > 0
@@ -332,4 +333,31 @@ func (d *detector) celeryEntry(a model.Annotation) bool {
 	d.celery[a.Target] = task
 	d.addEntry(model.Entry{Kind: model.EntryConsumer, Topic: task, Broker: "celery", Handler: a.Target, HandlerFunc: a.TargetFunc, Framework: "Celery", Evidence: d.ev(a.Path, a.Line)})
 	return true
+}
+
+// consumerHandler is the function that handles the messages of a
+// subscription: the one passed to it («rmq.Consume(ctx, "q",
+// svc.HandleIncoming)», «nc.Subscribe("s", onOrder)»), resolved through the
+// declared types in Go. When the call takes no function of the repo (a
+// reader polled in a loop), the handler is the function that subscribes.
+func (d *detector) consumerHandler(c model.Call) (name, funcID string) {
+	for i := len(c.Args) - 1; i >= 0; i-- {
+		a := c.Args[i]
+		if a.Kind != "ident" || !identRe.MatchString(a.Value) {
+			continue
+		}
+		if strings.HasSuffix(c.Path, ".go") && strings.Contains(a.Value, ".") {
+			if id := d.goHandlerFunc(c, a); id != "" {
+				return d.funcs[id].Name, id
+			}
+			continue
+		}
+		n := lastSeg(a.Value)
+		if fs := d.byName[strings.ToLower(n)]; len(fs) > 0 {
+			if id := d.findFunc(n, c.Path, ""); id != "" {
+				return n, id
+			}
+		}
+	}
+	return d.funcName(c.Func), c.Func
 }

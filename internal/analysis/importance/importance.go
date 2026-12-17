@@ -395,6 +395,8 @@ func roleIndex(repos []model.RepoResult) map[string]string {
 				set(r.Repo.Name, e.Evidence.Path, "Consume "+e.Topic)
 			case model.EntryCron:
 				set(r.Repo.Name, e.Evidence.Path, "Tarea programada ("+e.Schedule+")")
+			case model.EntryJob:
+				set(r.Repo.Name, e.Evidence.Path, "Arranca solo: "+e.Schedule)
 			}
 		}
 		for _, o := range r.Outbounds {

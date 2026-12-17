@@ -160,6 +160,8 @@ func trigger(e model.Entry) string {
 		return "consume " + e.Topic
 	case model.EntryCron:
 		return "cron " + e.Schedule
+	case model.EntryJob:
+		return e.Schedule + " " + e.Handler
 	}
 	return e.ID
 }

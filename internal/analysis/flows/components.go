@@ -29,6 +29,7 @@ const (
 	ActorClient    = "actor:client"
 	ActorGRPC      = "actor:grpc-client"
 	ActorScheduler = "actor:scheduler"
+	ActorRuntime   = "actor:runtime" // starts hosted services, workers, workflows
 )
 
 type component struct {

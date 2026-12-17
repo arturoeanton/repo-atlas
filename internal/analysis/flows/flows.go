@@ -386,6 +386,28 @@ func (b *builder) resolveCall(repo string, c model.Call, cur model.Function) []t
 	if out := b.typedCall(repo, c, cur); len(out) > 0 {
 		return out
 	}
+	if strings.HasSuffix(cur.Path, ".go") {
+		// What the code declares decides before any name does: «uuid.New()»
+		// is a function of an imported package and «r.pool.Exec()» a method
+		// of an SDK value, never this repo's New or Exec.
+		gt := b.ix.gotypes[repo]
+		if parts := strings.Split(c.Callee, "."); len(parts) == 2 && !strings.ContainsAny(c.Callee, "()[]") {
+			if dir, external, ok := gt.PackageOf(cur.Path, cur.Name, cur.Class, parts[0]); ok {
+				if external {
+					return nil
+				}
+				for _, f := range b.ix.byName[repo][strings.ToLower(c.Name)] {
+					if f.Class == "" && f.Name == c.Name && path.Dir(f.Path) == dir && f.ID != cur.ID {
+						return []target{{fn: f, conf: model.ConfHigh}}
+					}
+				}
+				return nil
+			}
+		}
+		if _, ok := gt.ExtType(cur.Path, cur.Name, cur.Class, c.Callee); ok {
+			return nil
+		}
+	}
 	id, score := b.resolveInternal(repo, c, cur)
 	if id == "" {
 		return nil
@@ -609,7 +631,7 @@ func (b *builder) walk(repo, funcID string, depth int) {
 			} else if to != self && !trivialTarget(c.Name, t.fn, len(b.ix.calls[repo][t.fn.ID])) && !b.visited[t.fn.ID] {
 				// Calls made by the handler itself and calls to another
 				// package/directory are always shown.
-				prev := b.push(Step{From: self, To: to, Label: callLabel(t.fn), Kind: StepCall, Confidence: t.conf, Evidence: ev}, depth == 1 || path.Dir(t.fn.Path) != path.Dir(f.Path))
+				prev := b.push(Step{From: self, To: to, Label: callLabel(t.fn), Kind: StepCall, Confidence: t.conf, Evidence: ev}, (depth == 1 || path.Dir(t.fn.Path) != path.Dir(f.Path)) && !isConstructor(t.fn))
 				b.walk(repo, t.fn.ID, depth+1)
 				b.cur = prev
 			} else {
@@ -715,6 +737,8 @@ func Trigger(e model.Entry) string {
 		return "consume " + e.Topic
 	case model.EntryCron:
 		return "cron · " + strings.TrimSpace(e.Schedule)
+	case model.EntryJob:
+		return strings.TrimSpace(e.Schedule) + " · " + e.Handler
 	}
 	return e.Kind
 }
@@ -986,6 +1010,9 @@ func (b *builder) trigger(e model.Entry, entryNode string) []Step {
 	case model.EntryCron:
 		actor, label = ActorScheduler, "cron · "+strings.TrimSpace(e.Schedule)
 		b.parts[actor] = Participant{ID: actor, Label: "Planificador", Kind: "actor", Subtitle: "cron"}
+	case model.EntryJob:
+		actor, label = ActorRuntime, strings.TrimSpace(e.Schedule)
+		b.parts[actor] = Participant{ID: actor, Label: "Arranque", Kind: "actor", Subtitle: "sin petición"}
 	default:
 		return nil // consumers start at the broker
 	}
@@ -1030,4 +1057,14 @@ func dbStepLabel(o model.Outbound) string {
 		l += " · " + strings.Join(o.Tables, ", ")
 	}
 	return l
+}
+
+var constructorRe = regexp.MustCompile(`^(?:New[A-Z_]\w*|New|new[A-Z]\w*|__init__|constructor)$`)
+
+// isConstructor reports whether a function only builds a value
+// (NewOrderRepository(db), a class constructor). A constructor is wiring:
+// its arrow is drawn only when something happens inside it (a query, a call
+// to another service).
+func isConstructor(f model.Function) bool {
+	return constructorRe.MatchString(f.Name) || f.Class != "" && f.Name == f.Class
 }

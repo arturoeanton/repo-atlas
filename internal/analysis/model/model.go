@@ -212,6 +212,9 @@ const (
 	EntryGRPC     = "grpc"
 	EntryConsumer = "consumer"
 	EntryCron     = "cron"
+	// EntryJob is work that starts without a request: a hosted service, a
+	// Temporal workflow or activity. Schedule says which.
+	EntryJob = "job"
 )
 
 // ProtoHTTP is one google.api.http binding: "get: /v1/orders/{id}".

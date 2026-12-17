@@ -468,7 +468,7 @@ func topologySection(in Input) Section {
 
 // ---------- 4. Endpoints ----------
 
-var entryKindLabel = map[string]string{model.EntryHTTP: "HTTP", model.EntryGRPC: "gRPC", model.EntryConsumer: "Consumidor", model.EntryCron: "Cron"}
+var entryKindLabel = map[string]string{model.EntryHTTP: "HTTP", model.EntryGRPC: "gRPC", model.EntryConsumer: "Consumidor", model.EntryCron: "Cron", model.EntryJob: "Tarea"}
 
 func entryTrigger(e model.Entry) (method, route string) {
 	switch e.Kind {
@@ -480,6 +480,8 @@ func entryTrigger(e model.Entry) (method, route string) {
 		return orDash(e.Broker), e.Topic
 	case model.EntryCron:
 		return "cron", e.Schedule
+	case model.EntryJob:
+		return "tarea", e.Schedule + " · " + e.Handler
 	}
 	return e.Method, e.Route
 }
