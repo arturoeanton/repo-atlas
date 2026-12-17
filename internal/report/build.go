@@ -441,6 +441,8 @@ func topologySection(in Input) Section {
 	kinds := map[string]string{graph.EdgeSync: "síncrona", graph.EdgeAsync: "asíncrona", graph.EdgeDep: "dependencia"}
 	if len(t.Edges) == 0 {
 		s.Blocks = append(s.Blocks, note("No se detectaron conexiones entre los nodos."))
+		s.Blocks = append(s.Blocks, unitsBlocks(in)...)
+		s.Blocks = append(s.Blocks, dataBlocks(t)...)
 		return s
 	}
 	tb := &Table{Head: []string{"Desde → hacia", "Tipo", "Protocolo", "Detalle", "Confianza", "Evidencia"}, Compact: true}
@@ -463,7 +465,103 @@ func topologySection(in Input) Section {
 	}
 	tb.Note = capNote(min(maxEdges, len(edges)), len(edges), "conexiones")
 	s.Blocks = append(s.Blocks, heading(3, "Conexiones", ""), table(tb))
+	s.Blocks = append(s.Blocks, unitsBlocks(in)...)
+	s.Blocks = append(s.Blocks, dataBlocks(t)...)
 	return s
+}
+
+var unitKindLabel = map[string]string{model.UnitService: "servicio", model.UnitWorker: "worker", model.UnitCLI: "CLI", model.UnitWeb: "web", model.UnitApp: "aplicación"}
+
+// unitsBlocks lists what each repo deploys (the containers of C4): a repo
+// is often several programs.
+func unitsBlocks(in Input) []Block {
+	tb := &Table{Head: []string{"Programa", "Repositorio", "Tipo", "Cómo se ejecuta", "Entradas", "Usa", "Evidencia"}, Compact: true}
+	total := 0
+	for _, r := range in.Repos {
+		for _, u := range r.Units {
+			total++
+			if len(tb.Rows) >= maxEdges {
+				continue
+			}
+			var entries []string
+			for _, k := range []string{model.EntryHTTP, model.EntryGRPC, model.EntryConsumer, model.EntryCron, model.EntryJob} {
+				if n := u.Entries[k]; n > 0 {
+					entries = append(entries, fmt.Sprintf("%d %s", n, entryKindLabel[k]))
+				}
+			}
+			kind := unitKindLabel[u.Kind]
+			if u.UI && u.Kind != model.UnitWeb {
+				kind += " con interfaz"
+			}
+			ev := u.Evidence
+			if ev.Repo == "" {
+				ev.Repo = r.Repo.Name
+			}
+			tb.Rows = append(tb.Rows, []Cell{txt(u.Name), txt(r.Repo.Name), txt(kind), txt(u.Runs), txt(strings.Join(entries, ", ")), txt(strings.Join(u.Uses, ", ")), citeCell(ev)})
+		}
+	}
+	if total < 2 {
+		return nil // one program per repo at most: the map above already says it
+	}
+	tb.Note = capNote(len(tb.Rows), total, "programas")
+	return []Block{heading(3, "Programas que se despliegan", ""),
+		note("Lo que cada repositorio pone en marcha, leído de sus proyectos, manifiestos y archivos de despliegue (los contenedores de C4)."), table(tb)}
+}
+
+// dataBlocks says where the data is: one row per store with who reads and
+// writes it, and what the code shows about data shared between programs.
+func dataBlocks(t graph.Topology) []Block {
+	if len(t.Stores) == 0 {
+		return nil
+	}
+	label := map[string]string{}
+	for _, n := range t.Nodes {
+		label[n.ID] = n.Label
+	}
+	tb := &Table{Head: []string{"Almacén", "Motor", "Quién lo usa", "Acceso", "Tablas o colecciones", "Evidencia"}, Compact: true}
+	rows := 0
+	for _, st := range t.Stores {
+		for _, u := range st.Users {
+			rows++
+			if len(tb.Rows) >= maxEdges {
+				continue
+			}
+			seen := map[string]bool{}
+			var names []string
+			for _, n := range append(append([]string(nil), u.Writes...), u.Reads...) {
+				if !seen[n] {
+					seen[n] = true
+					names = append(names, n)
+				}
+			}
+			more := ""
+			if len(names) > 8 {
+				more = fmt.Sprintf(" y %d más", len(names)-8)
+				names = names[:8]
+			}
+			name := st.Label
+			if st.Shared {
+				name += " (compartido)"
+			}
+			tb.Rows = append(tb.Rows, []Cell{txt(name), txt(st.Kind), txt(u.Repo), txt(u.Access), txt(strings.Join(names, ", ") + more), citeCell(u.Evidence)})
+		}
+	}
+	tb.Note = capNote(len(tb.Rows), rows, "usos")
+	out := []Block{heading(3, "Dónde están los datos", ""), table(tb)}
+	if len(t.DataFindings) == 0 {
+		return out
+	}
+	ft := &Table{Head: []string{"Hallazgo", "Severidad", "Repositorio", "Evidencia"}, Compact: true}
+	for i, f := range t.DataFindings {
+		if i == maxEdges {
+			break
+		}
+		ft.Rows = append(ft.Rows, []Cell{txt(f.Title), sev(f.Severity), txt(f.Repo), citeCell(f.Evidence)})
+	}
+	ft.Note = capNote(len(ft.Rows), len(t.DataFindings), "hallazgos")
+	return append(out, heading(3, "Datos compartidos", ""),
+		note("Dos programas que leen o escriben la misma base o la misma tabla quedan acoplados por los datos: un cambio de esquema en uno rompe al otro sin que ninguna llamada lo delate."),
+		table(ft))
 }
 
 // ---------- 4. Endpoints ----------

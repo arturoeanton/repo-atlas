@@ -3,6 +3,25 @@ import { exportURL } from '../api/client'
 import { Icon } from './Icon'
 import { useMenu } from './useMenu'
 
+/** Fetches an SVG of the API and downloads it rasterized as a PNG (at 2x). */
+export async function downloadPNG(svgURL: string, name: string) {
+  const svg = await (await fetch(svgURL, { credentials: 'same-origin' })).text()
+  const img = new Image()
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
+  await new Promise<void>((res, rej) => { img.onload = () => res(); img.onerror = () => rej(new Error('svg')); img.src = url })
+  const canvas = document.createElement('canvas')
+  canvas.width = img.width * 2
+  canvas.height = img.height * 2
+  const ctx = canvas.getContext('2d')!
+  ctx.scale(2, 2)
+  ctx.drawImage(img, 0, 0)
+  URL.revokeObjectURL(url)
+  const a = document.createElement('a')
+  a.href = canvas.toDataURL('image/png')
+  a.download = `${name}.png`
+  a.click()
+}
+
 /** Exportar: SVG and Mermaid come from the API; PNG is rasterized here from the SVG. */
 export function ExportMenu({ view, params }: { view: string; params: Record<string, string> }) {
   const { open, setOpen, ref, button, onKeyDown } = useMenu()
@@ -11,21 +30,7 @@ export function ExportMenu({ view, params }: { view: string; params: Record<stri
   const png = async () => {
     setBusy(true)
     try {
-      const svg = await (await fetch(exportURL(view, 'svg', params), { credentials: 'same-origin' })).text()
-      const img = new Image()
-      const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
-      await new Promise<void>((res, rej) => { img.onload = () => res(); img.onerror = () => rej(new Error('svg')); img.src = url })
-      const canvas = document.createElement('canvas')
-      canvas.width = img.width * 2
-      canvas.height = img.height * 2
-      const ctx = canvas.getContext('2d')!
-      ctx.scale(2, 2)
-      ctx.drawImage(img, 0, 0)
-      URL.revokeObjectURL(url)
-      const a = document.createElement('a')
-      a.href = canvas.toDataURL('image/png')
-      a.download = `${name}.png`
-      a.click()
+      await downloadPNG(exportURL(view, 'svg', params), name)
     } catch {
       // Rasterizing can fail in old browsers: SVG stays available.
     } finally {

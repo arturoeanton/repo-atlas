@@ -94,8 +94,9 @@
 .gv-client-err { color: var(--danger); font-size: 12.5px; }
 .gv-select { height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; max-width: 280px; }
 .gv-c4-export { display: inline-flex; gap: 12px; font-size: 13px; }
-.gv-c4-export a { color: var(--accent); text-decoration: none; }
-.gv-c4-export a:hover, .gv-c4-export a:focus-visible { text-decoration: underline; }
+.gv-c4-export a, .gv-c4-export button { color: var(--accent); text-decoration: none; }
+.gv-c4-export button { border: 0; background: none; padding: 0; font: inherit; cursor: pointer; }
+.gv-c4-export a:hover, .gv-c4-export a:focus-visible, .gv-c4-export button:hover, .gv-c4-export button:focus-visible { text-decoration: underline; }
 .gv-stores { border-top: 1px solid var(--border); padding: 4px 16px 12px; overflow-x: auto; }
 .gv-stores table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .gv-stores th, .gv-stores td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--border); vertical-align: top; font-weight: 400; }

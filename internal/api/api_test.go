@@ -205,6 +205,23 @@ func TestAPIDemoWorkspace(t *testing.T) {
 		t.Fatalf("export svg: %d %.200s", code, b)
 	}
 
+	// C4: the whole model for Structurizr, each level as Mermaid C4 or SVG.
+	for q, want := range map[string]string{
+		"format=structurizr":              "workspace",
+		"format=mermaid&level=context":    "C4Context",
+		"format=mermaid&level=containers": "C4Container",
+		"format=svg&level=context":        "<svg",
+		"format=svg&level=containers":     "<svg",
+	} {
+		code, b = c.do(http.MethodGet, "/api/export/c4?workspace=acme&"+q, "")
+		if code != 200 || !strings.Contains(string(b), want) {
+			t.Fatalf("c4 %s: %d %.120s", q, code, b)
+		}
+	}
+	if code, _ = c.do(http.MethodGet, "/api/export/c4?workspace=acme&format=svg&level=components&container=nope", ""); code != 404 {
+		t.Fatalf("c4 components of an unknown container: %d", code)
+	}
+
 	// Data model («Datos»): tables, relations and sensitive points with evidence.
 	var dm struct {
 		Databases []any `json:"databases"`

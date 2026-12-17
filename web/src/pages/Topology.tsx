@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import type { Edge, Node } from '@xyflow/react'
+import { downloadPNG } from '../components/ExportMenu'
 import { c4ExportURL, useC4, useFlows, useTopology } from '../api/client'
 import type { GraphEdge, GraphNode, Topology, WorkspaceInfo } from '../api/types'
 import { WorkspaceLayout } from '../components/WorkspaceLayout'
@@ -98,9 +99,9 @@ function TopologyView({ slug, ws, selection, onSelect, mode, onMode, container, 
       const role = roleOf(n.id)
       const d: CardData = {
         label: n.label, subtitle: n.subtitle, color: n.kind === 'infra' ? '#98A2B3' : n.kind === 'external' ? '#D97706' : langColor(n.lang), infra: n.kind !== 'repo',
-        selected: n.id === selNodeId, role, dimmed: hasHL && !role, w: NODE_W, h: NODE_H,
+        selected: n.id === selNodeId, role, dimmed: hasHL && !role, w: b.w, h: NODE_H,
       }
-      return { id: n.id, type: 'card', position: { x: b.x, y: b.y }, data: d, width: NODE_W, height: NODE_H, ariaLabel: `${n.label}${n.subtitle ? `, ${n.subtitle}` : ''}${n.findings?.length ? `, ${n.findings.length} hallazgos` : ''}` }
+      return { id: n.id, type: 'card', position: { x: b.x, y: b.y }, data: d, width: b.w, height: NODE_H, ariaLabel: `${n.label}${n.subtitle ? `, ${n.subtitle}` : ''}${n.findings?.length ? `, ${n.findings.length} hallazgos` : ''}` }
     })
   }, [data, boxes, roleOf, hasHL, selNodeId])
 
@@ -165,6 +166,9 @@ function TopologyView({ slug, ws, selection, onSelect, mode, onMode, container, 
             <span className="gv-c4-export">
               <a href={c4ExportURL(slug, 'structurizr')} download title="El modelo completo, para Structurizr">Structurizr DSL</a>
               <a href={c4ExportURL(slug, 'mermaid', c4Level, c4Level === 'components' ? containerId : undefined)} download title="Este nivel como diagrama C4 de Mermaid">Mermaid C4</a>
+              <a href={c4ExportURL(slug, 'svg', c4Level, c4Level === 'components' ? containerId : undefined)} download title="Este nivel como imagen vectorial">SVG</a>
+              <button type="button" title="Este nivel como imagen PNG"
+                onClick={() => void downloadPNG(c4ExportURL(slug, 'svg', c4Level, c4Level === 'components' ? containerId : undefined), `c4-${c4Level}-${slug}`).catch(() => undefined)}>PNG</button>
             </span>
           )}
           {hasHL ? <HighlightLegend onClear={() => setHighlights([])} /> : (

@@ -42,8 +42,8 @@ export const CardNodeView = memo(function CardNodeView({ data }: NodeProps<CardN
       <NodeHandles />
       <span aria-hidden="true" className="gv-node-dot" style={{ background: data.color }} />
       <span className="gv-node-text">
-        <b>{data.label}</b>
-        {data.subtitle && <span className="gv-node-sub">{data.subtitle}</span>}
+        <b title={data.label}>{data.label}</b>
+        {data.subtitle && <span className="gv-node-sub" title={data.subtitle}>{data.subtitle}</span>}
       </span>
       {data.badge && <span className={`gv-node-badge ${data.badge.className}`} title={data.badge.title}>{data.badge.text}</span>}
     </div>
