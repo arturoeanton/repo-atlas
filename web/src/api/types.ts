@@ -49,7 +49,10 @@ export interface TopologyClient {
   target?: string; target_by?: string
   suggest?: { repo: string; key: string; evidence: Evidence }
 }
-export interface Topology { nodes: GraphNode[]; edges: GraphEdge[]; clients?: TopologyClient[] }
+export interface GraphStoreUser { repo: string; access: string; reads?: string[]; writes?: string[]; evidence?: Evidence }
+/** A data store (database, cache, bucket) with the services that use it. */
+export interface GraphStore { id: string; kind: string; label: string; name?: string; users: GraphStoreUser[]; shared?: boolean }
+export interface Topology { nodes: GraphNode[]; edges: GraphEdge[]; clients?: TopologyClient[]; stores?: GraphStore[]; data_findings?: Finding[] }
 
 /** Lifeline: repo / infra (topology ids), component (cmp:<repo>:<name>), ext (API externa) or actor (who triggers the entry). */
 export interface Participant { id: string; label: string; kind: string; lang?: string; subtitle?: string; repo?: string; layer?: string; ai?: boolean; evidence?: Evidence; note?: string }

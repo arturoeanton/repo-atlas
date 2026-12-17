@@ -105,6 +105,10 @@ type Topology struct {
 	// Clients are the package clients the repos call (C#, Roslyn): an edge
 	// exists only for the ones a person confirmed.
 	Clients []Client `json:"clients"`
+	// Stores are the data stores with who uses each (the «Datos» view), and
+	// DataFindings what the code shows about data shared between services.
+	Stores       []Store         `json:"stores"`
+	DataFindings []model.Finding `json:"data_findings"`
 }
 
 // RepoNodeID returns the node id of a repo.
@@ -620,6 +624,27 @@ func Build(repos []model.RepoResult) Topology {
 	sort.Strings(extIDs)
 	for _, id := range extIDs {
 		t.Nodes = append(t.Nodes, Node{ID: id, Kind: "external", Label: externals[id], Subtitle: "sistema externo"})
+	}
+	// Data stores and shared data: on the store and on each repo involved.
+	t.Stores = Stores(repos)
+	t.DataFindings = SharedData(repos, t.Stores)
+	if t.Stores == nil {
+		t.Stores = []Store{}
+	}
+	if t.DataFindings == nil {
+		t.DataFindings = []model.Finding{}
+	}
+	for i := range t.Nodes {
+		n := &t.Nodes[i]
+		seen := map[string]bool{}
+		for _, f := range t.DataFindings {
+			if n.Kind == "repo" && f.Repo == n.Repo {
+				n.Findings = append(n.Findings, f)
+			} else if n.ID == f.NodeID && !seen[f.Title] {
+				seen[f.Title] = true
+				n.Findings = append(n.Findings, f)
+			}
+		}
 	}
 	// Inputs and outputs per node, in words.
 	label := map[string]string{}

@@ -3,31 +3,38 @@ import type { GraphEdge, Topology } from '../../api/types'
 /** An edge from a repo to the service its package client calls (declared, or read from the code). */
 export const isClientEdge = (e: GraphEdge) => e.protocol === 'cliente'
 
-const dbEdgesOf = (t: Topology, repo: string) => t.edges.filter((x) => x.from === repo && x.kind === 'sync' && x.to.startsWith('infra:'))
+/** Data stores of the topology: the ones the server lists, else every infra node a sync edge reaches. */
+function storeIds(t: Topology): Set<string> {
+  if (t.stores?.length) return new Set(t.stores.map((s) => s.id))
+  return new Set(t.edges.filter((e) => e.kind === 'sync' && e.to.startsWith('infra:')).map((e) => e.to))
+}
 
-/** Whether the «Datos» view differs from «Red»: some client reaches a service that has a database. */
+/** Whether there is a «Datos» view: the workspace has at least one data store. */
 export function hasDataView(t: Topology): boolean {
-  return t.edges.some((e) => isClientEdge(e) && dbEdgesOf(t, e.to).length > 0)
+  return storeIds(t).size > 0
 }
 
 /**
- * «Datos» view: where each repo's data really lives. A client edge
- * A → G (G being, say, a data gateway) becomes A → G's databases, labeled
- * «vía G»; G keeps its own edges. «Red» is the topology as is.
+ * «Datos» view: where each service's data lives, one node per store. Only the
+ * stores and the services that use them are drawn. A client edge A → G (G
+ * being, say, a data gateway) becomes A → G's stores, labeled «vía G»: A's
+ * data is there, though A never opens a connection to them.
  */
 export function dataView(t: Topology): Topology {
+  const stores = storeIds(t)
   const label = new Map(t.nodes.map((n) => [n.id, n.label]))
+  const toStores = (repo: string) => t.edges.filter((x) => x.from === repo && x.kind === 'sync' && stores.has(x.to))
   const edges: GraphEdge[] = []
   for (const e of t.edges) {
-    const dbs = isClientEdge(e) ? dbEdgesOf(t, e.to) : []
-    if (!dbs.length) { edges.push(e); continue }
-    for (const d of dbs) {
+    if (e.kind === 'sync' && stores.has(e.to)) { edges.push(e); continue }
+    if (!isClientEdge(e)) continue
+    for (const d of toStores(e.to)) {
       edges.push({
-        ...e, id: `${e.id}~${d.to}`, to: d.to, protocol: 'SQL', label: `vía ${label.get(e.to) ?? e.to}`,
+        ...e, id: `${e.id}~${d.to}`, to: d.to, protocol: d.protocol || 'SQL', label: `vía ${label.get(e.to) ?? e.to}`,
         routes: undefined, topics: undefined, evidence: [...e.evidence, ...d.evidence.slice(0, 2)],
       })
     }
   }
-  // A node left with no edge to or from it in this view still shows (it is a service of the workspace).
-  return { ...t, edges }
+  const used = new Set(edges.flatMap((e) => [e.from, e.to]))
+  return { ...t, nodes: t.nodes.filter((n) => used.has(n.id)), edges }
 }
