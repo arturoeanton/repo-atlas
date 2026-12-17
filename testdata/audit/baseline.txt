@@ -14,7 +14,7 @@ eShop AUD-C4 c:eShop/HybridApp -> c:eShop/Catalog.API [HTTP] GET /api/catalog/it
 eShop AUD-C4 c:eShop/Identity.API -> infra:postgres/identitydb [SQL] SQL
 eShop AUD-C4 c:eShop/OrderProcessor -> infra:postgres/orderingdb [SQL] SQL
 eShop AUD-C4 c:eShop/OrderProcessor -> infra:rabbitmq [RabbitMQ] publica GracePeriodConfirmedIntegrationEvent
-eShop AUD-C4 c:eShop/Ordering.API -> infra:postgres/orderingdb [SQL] SQL · Orders
+eShop AUD-C4 c:eShop/Ordering.API -> infra:postgres/orderingdb [SQL] SQL · Buyers, Orders
 eShop AUD-C4 c:eShop/Ordering.API -> infra:rabbitmq [RabbitMQ] publica OrderStartedIntegrationEvent, OrderStatusChangedToCancelledIntegrationEvent, OrderStatusChangedToShippedIntegrationEvent, OrderStatusChangedToAwaitingValidationIntegrationEvent, …; consume GracePeriodConfirmedIntegrationEvent, OrderStockConfirmedIntegrationEvent, OrderStockRejectedIntegrationEvent, OrderPaymentFailedIntegrationEvent, …
 eShop AUD-C4 c:eShop/PaymentProcessor -> infra:rabbitmq [RabbitMQ] publica OrderPaymentSucceededIntegrationEvent, OrderPaymentFailedIntegrationEvent; consume OrderStatusChangedToStockConfirmedIntegrationEvent
 eShop AUD-C4 c:eShop/WebApp -> c:eShop/Basket.API [gRPC] Basket.GetBasket, Basket.DeleteBasket, Basket.UpdateBasket, …
@@ -40,7 +40,7 @@ eShop AUD-UNIT WebApp dir="src/WebApp" service (proyecto web de .NET) entries=ma
 eShop AUD-UNIT WebhookClient dir="src/WebhookClient" service (proyecto web de .NET) entries=map[http:3] uses=[] ui=true
 eShop AUD-UNIT Webhooks.API dir="src/Webhooks.API" worker (proyecto web de .NET) entries=map[consumer:1 http:1 job:1] uses=[postgres rabbitmq] ui=false
 eShop AUD-E map[consumer:13 grpc:3 http:42 job:3] type monorepo
-eShop AUD-FLOWS 61 with>1 step 20
+eShop AUD-FLOWS 61 with>1 step 37
 full-stack-fastapi-template AUD-EDGE repo:full-stack-fastapi-template -> ext:sentry [sync/API/alta]
 full-stack-fastapi-template AUD-EDGE repo:full-stack-fastapi-template -> infra:postgres/@full-stack-fastapi-template [sync/SQL/alta]
 full-stack-fastapi-template AUD-C4 c:full-stack-fastapi-template/backend -> ext:sentry [API] init
@@ -109,7 +109,7 @@ bank-of-anthos AUD-UNIT loadgenerator dir="src/loadgenerator" app (Dockerfile + 
 bank-of-anthos AUD-UNIT transactionhistory dir="src/ledger/transactionhistory" service (Spring Boot (pom.xml)) entries=map[http:1] uses=[] ui=false
 bank-of-anthos AUD-UNIT userservice dir="src/accounts/userservice" service (Dockerfile + pyproject.toml) entries=map[http:3] uses=[postgres] ui=false
 bank-of-anthos AUD-E map[http:22] type monorepo
-bank-of-anthos AUD-FLOWS 22 with>1 step 10
+bank-of-anthos AUD-FLOWS 22 with>1 step 12
 opentelemetry-demo AUD-EDGE infra:kafka -> repo:opentelemetry-demo [async/Kafka/alta]
 opentelemetry-demo AUD-EDGE repo:opentelemetry-demo -> infra:kafka [async/Kafka/alta]
 opentelemetry-demo AUD-EDGE repo:opentelemetry-demo -> infra:postgres/@opentelemetry-demo [sync/SQL/alta]

@@ -249,9 +249,22 @@ func Finish(ctx context.Context, p *partial, protos detect.ProtoIndex, opts Opti
 	}
 	var notes []string
 	cs := csharpIndex(ctx, name, p, &notes)
+	if cs != nil {
+		// The receiver types the compiler resolved, for the calls into the
+		// repo's own code: sequences follow them instead of names.
+		for i := range r.Facts.Calls {
+			c := &r.Facts.Calls[i]
+			if !strings.HasSuffix(c.Path, ".cs") || c.New {
+				continue
+			}
+			if ci, ok := cs.Lookup(c.Path, c.Line, c.Name); ok && ci.RecvKind == csindex.KindRepo {
+				c.RecvType = ci.Recv
+			}
+		}
+	}
 	guard(&notes, name+": detección", func() {
 		d := detect.Run(detect.Input{Repo: name, Facts: r.Facts, Config: r.Config, Inv: r.Inventory, Protos: protos, Sources: p.sources, CS: cs})
-		r.Entries, r.Outbounds, r.StatusCodes, r.DBVia, r.Clients = d.Entries, d.Outbounds, d.StatusCodes, d.DBVia, d.Clients
+		r.Entries, r.Outbounds, r.StatusCodes, r.DBVia, r.Clients, r.Dispatches = d.Entries, d.Outbounds, d.StatusCodes, d.DBVia, d.Clients, d.Dispatches
 		r.Entries = detect.BindInlineHandlers(&r.Facts, r.Entries)
 	})
 	guard(&notes, name+": tipo de repo", func() { r.Type = repotype.Classify(r.Inventory, p.sources, r.Entries) })

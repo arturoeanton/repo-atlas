@@ -67,6 +67,9 @@ var (
 	}{
 		{regexp.MustCompile(`(?i)(middleware|interceptor|guard$)`), LayerMiddleware},
 		{regexp.MustCompile(`(?i)(parser|lexer|tokenizer|grammar|visitor|antlr)`), LayerParser},
+		// CQRS: the handler of a command or a query is the use case, not the
+		// entry point that received the request.
+		{regexp.MustCompile(`(?i)(command|query|request|domainevent|notification)handler$`), LayerService},
 		{regexp.MustCompile(`(?i)(controller|handler|resource$|endpoint|router|routes?$|views?$|viewset|api$|servlet|^op_|grpc.*service$|servicer$)`), LayerController},
 		{regexp.MustCompile(`(?i)(repositor|repo$|store$|dao$|mapper$|gateway|adapter|client$|persistence|storage|dbcontext|context$|^db$|cache)`), LayerRepository},
 		{regexp.MustCompile(`(?i)(service|usecase|use_case|interactor|application|manager|engine|processor|command|query|facade)`), LayerService},
@@ -199,27 +202,45 @@ func (o *ooTypes) fieldType(p, name string) string {
 			break
 		}
 	}
+	if t == "" {
+		// A variable built from a class of the repo: «contacts_db =
+		// ContactsDb(uri)», «const svc = new OrderService()». Every
+		// assignment in the file must agree.
+		for _, m := range regexp.MustCompile(`(?m)(?:^|[\s(,;])`+q+`\s*(?::\s*[\w.<>\[\]]+\s*)?=\s*(?:await\s+)?(?:new\s+)?([A-Z]\w*)\s*\(`).FindAllStringSubmatch(src, -1) {
+			if len(o.classByName[m[1]]) == 0 || t != "" && t != m[1] {
+				t = ""
+				break
+			}
+			t = m[1]
+		}
+	}
 	o.fieldCache[k] = t
 	return t
 }
 
 // resolve returns the classes whose method answers the call.
 func (o *ooTypes) resolve(f model.Function, c model.Call) []gotypes.Target {
-	if o == nil || strings.ContainsAny(c.Callee, "()[]") {
+	if o == nil {
 		return nil
 	}
-	parts := strings.Split(c.Callee, ".")
-	if len(parts) < 2 {
-		return nil
+	t, method := c.RecvType, c.Name // the compiler's answer, when there is one
+	if t == "" {
+		if strings.ContainsAny(c.Callee, "()[]") {
+			return nil
+		}
+		parts := strings.Split(c.Callee, ".")
+		if len(parts) < 2 {
+			return nil
+		}
+		if parts[0] == "this" || parts[0] == "self" {
+			parts = parts[1:]
+		}
+		if len(parts) != 2 {
+			return nil
+		}
+		method = parts[1]
+		t = o.fieldType(f.Path, parts[0])
 	}
-	if parts[0] == "this" || parts[0] == "self" {
-		parts = parts[1:]
-	}
-	if len(parts) != 2 {
-		return nil
-	}
-	field, method := parts[0], parts[1]
-	t := o.fieldType(f.Path, field)
 	if t == "" {
 		return nil
 	}

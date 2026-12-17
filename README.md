@@ -246,6 +246,8 @@ Muestra los endpoints, las llamadas salientes, los flujos y, opcionalmente, los 
 
 **Mapa, C4 e informe.** Cada nivel de C4 se exporta también como SVG y PNG, además de Structurizr DSL y Mermaid. Las tarjetas del mapa se ensanchan al nombre más largo para no cortar etiquetas. El informe (PDF, HTML, Markdown) incluye los programas que cada repo despliega, dónde están los datos —quién lee y escribe cada almacén— y los hallazgos de datos compartidos, siempre filtrados por los repos que quien lo pide puede ver.
 
+**Secuencias en .NET por tipo real.** Con el índice de Roslyn, un `mediator.Send(comando)` llega al handler declarado para ese tipo (`IRequestHandler<Comando, …>`), las llamadas siguen el tipo que resolvió el compilador (`_orders.UnitOfWork.SaveEntitiesAsync()` → `IUnitOfWork` → su implementación) y una consulta LINQ llega a la tabla de su entidad aunque esté guardada en una variable `IQueryable<T>`. En Python y JS, una variable construida con una clase del repo (`contacts_db = ContactsDb(uri)`) se sigue por esa clase.
+
 Además detecta:
 - **Configuración**: compose, k8s, `.env.example`, `application.yml` y `appsettings.json`, para saber a qué servicio apunta cada URL.
 - **Dueños**: CODEOWNERS.

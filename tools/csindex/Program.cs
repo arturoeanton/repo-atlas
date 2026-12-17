@@ -132,8 +132,14 @@ foreach (var tree in trees)
             foreach (var bt in decl.BaseList.Types)
                 if (model.GetTypeInfo(bt.Type).Type is { TypeKind: TypeKind.Error } et && !bases.Contains(et.Name))
                     bases.Add(et.Name);
+        // What the type is generic over: «IRequestHandler<CancelOrderCommand,Boolean>»
+        // says which message this class handles.
+        var generic = new List<string>();
+        for (var b = sym.BaseType; b != null && b.SpecialType != SpecialType.System_Object; b = b.BaseType)
+            if (b.IsGenericType) generic.Add(Render(b));
+        generic.AddRange(sym.AllInterfaces.Where(i => i.IsGenericType).Select(Render));
         outTypes.Add(new TypeOut(sym.Name, sym.ToDisplayString(), sym.TypeKind.ToString().ToLowerInvariant(),
-            tree.FilePath, Line(decl), bases.Distinct().ToList()));
+            tree.FilePath, Line(decl), bases.Distinct().ToList(), generic.Count == 0 ? null : generic.Distinct().ToList()));
     }
 
     foreach (var inv in rootNode.DescendantNodes().OfType<InvocationExpressionSyntax>())
@@ -151,6 +157,33 @@ foreach (var tree in trees)
             else break;
         }
         var rootRecv = ReferenceEquals(head, ma.Expression) ? null : Describe(model, head);
+        // The entity a query is over: the link nearest the source typed
+        // DbSet<T> or IQueryable<T> with T declared in the repo
+        // («_context.Orders.Where(…)», or a local «IQueryable<Order> q»).
+        string? elem = null, elemVia = null;
+        for (ExpressionSyntax? link = ma.Expression; link != null;)
+        {
+            if (model.GetTypeInfo(link).Type is INamedTypeSymbol { IsGenericType: true } lt && QueryTypes.Contains(lt.Name)
+                && lt.TypeArguments.Length > 0 && lt.TypeArguments[0] is INamedTypeSymbol ent && ent.Locations.Any(l => l.IsInSource))
+            {
+                elem = ent.Name;
+                elemVia = lt.Name;
+            }
+            link = link switch
+            {
+                MemberAccessExpressionSyntax m => m.Expression,
+                InvocationExpressionSyntax i when i.Expression is MemberAccessExpressionSyntax im => im.Expression,
+                AwaitExpressionSyntax aw => aw.Expression,
+                ParenthesizedExpressionSyntax p => p.Expression,
+                _ => null,
+            };
+        }
+        // The message handed to a dispatcher («mediator.Send(command)»): the
+        // type of the first argument, when the repo declares it.
+        string? arg0 = null;
+        if (inv.ArgumentList.Arguments.Count > 0 && model.GetTypeInfo(inv.ArgumentList.Arguments[0].Expression).Type is INamedTypeSymbol at
+            && at.TypeKind != TypeKind.Error && at.TypeKind != TypeKind.Delegate && InRepo(at))
+            arg0 = Render(at);
         var method = model.GetSymbolInfo(inv).Symbol as IMethodSymbol
             ?? model.GetSymbolInfo(inv).CandidateSymbols.OfType<IMethodSymbol>().FirstOrDefault();
         if (recv == null && rootRecv == null) continue; // nothing known about the receiver
@@ -162,7 +195,8 @@ foreach (var tree in trees)
             method?.ContainingType is { } ct ? ct.ToDisplayString() : null,
             method?.IsExtensionMethod == true ? true : null,
             container != null && model.GetDeclaredSymbol(container) is INamedTypeSymbol cs ? cs.ToDisplayString() : null,
-            recv?.Kind == "external" || rootRecv?.Kind == "external" ? usings : null));
+            recv?.Kind == "external" || rootRecv?.Kind == "external" ? usings : null,
+            elem, elemVia, arg0));
     }
 }
 
@@ -174,6 +208,12 @@ return 0;
 
 string Rel(string f) => Path.GetRelativePath(root, f).Replace('\\', '/');
 static int Line(SyntaxNode n) => n.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+// Render writes a type with its arguments by simple name: «IdentifiedCommand<CancelOrderCommand,Boolean>».
+static string Render(ITypeSymbol t) => t is INamedTypeSymbol { IsGenericType: true } g
+    ? g.Name + "<" + string.Join(",", g.TypeArguments.Select(Render)) + ">" : t.Name;
+// InRepo: the type, or one of its type arguments, is declared in the repo.
+static bool InRepo(ITypeSymbol t) => t.Locations.Any(l => l.IsInSource)
+    || t is INamedTypeSymbol { IsGenericType: true } g && g.TypeArguments.Any(InRepo);
 static string Name(ITypeSymbol t) => t is INamedTypeSymbol { IsGenericType: true } g ? g.ConstructedFrom.Name : t.Name;
 
 // Describe tells what an expression's type is and where it comes from: the
@@ -224,11 +264,17 @@ static TypeRef? Describe(SemanticModel model, ExpressionSyntax e)
     return new TypeRef(Name(t), t.ToDisplayString(), kind, bases);
 }
 
+static class QueryTypes
+{
+    static readonly HashSet<string> Names = new() { "DbSet", "IQueryable", "IOrderedQueryable", "IIncludableQueryable" };
+    public static bool Contains(string n) => Names.Contains(n);
+}
 static class Packages { public static readonly HashSet<string> Assemblies = new(StringComparer.OrdinalIgnoreCase); }
 record TypeRef(string Name, string Full, string Kind, List<string>? Bases);
-record TypeOut(string Name, string Full, string Kind, string Path, int Line, List<string> Bases);
+record TypeOut(string Name, string Full, string Kind, string Path, int Line, List<string> Bases, List<string>? Generic);
 record CallOut(string Path, int Line, string Name,
     string? Recv, string? RecvFull, string? RecvKind, List<string>? RecvBases,
     string? Root, string? RootKind, List<string>? RootBases,
-    string? Owner, bool? Ext, string? In, List<string>? Usings);
+    string? Owner, bool? Ext, string? In, List<string>? Usings,
+    string? Elem, string? ElemVia, string? Arg0);
 record IndexOut(int Version, int Files, List<TypeOut> Types, List<CallOut> Calls);

@@ -112,6 +112,10 @@ type Call struct {
 	Name   string `json:"name"`
 	New    bool   `json:"new,omitempty"`
 	Args   []Arg  `json:"args,omitempty"`
+	// RecvType is the receiver's type as the compiler resolves it, when the
+	// repo declares it (C# with the Roslyn index): «IOrderRepository» in
+	// «_orders.UnitOfWork.SaveEntitiesAsync()» is IUnitOfWork.
+	RecvType string `json:"recv_type,omitempty"`
 	// Pos identifies the call inside its file (start byte + 1).
 	Pos int `json:"pos,omitempty"`
 	// Scope is the Pos of the call whose function-literal argument contains
@@ -251,6 +255,21 @@ type Entry struct {
 	// convention): "media" or "baja". Empty means "alta".
 	Confidence string   `json:"confidence,omitempty"`
 	Evidence   Evidence `json:"evidence"`
+}
+
+// Dispatch is a call that hands a message to an in-process dispatcher
+// («mediator.Send(command)»): no code names the handler, the type of the
+// message does. To are the handler functions that type selects.
+type Dispatch struct {
+	FromFunc string   `json:"from_func"`
+	Path     string   `json:"path"`
+	Line     int      `json:"line"`
+	Message  string   `json:"message"`       // the message type
+	Via      string   `json:"via,omitempty"` // the dispatcher's type (IMediator)
+	To       []string `json:"to"`            // handler Function.IDs, in the order they run
+	// Confidence: "alta" when the handler is declared for exactly that
+	// message, "media" when it is reached through a wrapper's type argument.
+	Confidence string `json:"confidence,omitempty"`
 }
 
 // Outbound kinds.
@@ -468,6 +487,9 @@ type RepoResult struct {
 	Config    Config     `json:"config"`
 	Entries   []Entry    `json:"entries"`
 	Outbounds []Outbound `json:"outbounds"`
+	// Dispatches: calls that hand a message to an in-process dispatcher
+	// (a mediator) and the handlers its type selects.
+	Dispatches []Dispatch `json:"dispatches,omitempty"`
 	// DBVia: SQL the repo builds but hands to its own wrapper (a client of a
 	// data gateway, say) instead of a driver. Only the data model reads it:
 	// the repo does not talk to the database itself.
