@@ -156,6 +156,20 @@ func StoreName(r model.RepoResult, kind string) string {
 		}
 		name = n
 	}
+	if name == "" {
+		// No configuration names it: the name the code itself gives
+		// (client.Database("shop"), Bucket: "invoices"), when it gives one.
+		for _, o := range r.Outbounds {
+			if o.Kind != model.OutDB || o.DB != kind || o.Store == "" {
+				continue
+			}
+			n := strings.ToLower(o.Store)
+			if name != "" && name != n {
+				return ""
+			}
+			name = n
+		}
+	}
 	if genericDBNames[name] {
 		return ""
 	}

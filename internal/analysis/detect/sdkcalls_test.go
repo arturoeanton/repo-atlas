@@ -175,3 +175,76 @@ func TestCSLib(t *testing.T) {
 		}
 	}
 }
+
+// A broker client is known by its declared type, and the topic by what the
+// callers pass; an SDK method handed over as a value is an access too.
+func TestGoBrokerByTypeAndMethodValues(t *testing.T) {
+	r := runSrc(t, map[string]string{
+		"internal/bus/bus.go": `package bus
+
+import (
+	"context"
+
+	"github.com/nats-io/nats.go"
+	"github.com/redis/go-redis/v9"
+)
+
+type Out struct{ thing *nats.Conn }
+
+func (o *Out) Emit(subject string, b []byte) { o.thing.Publish(subject, b) }
+
+func Wire(o *Out, vm Engine, cache *redis.Client) {
+	o.Emit("orders.created", nil)
+	vm.Set("redis_hset", cache.HSet)
+	vm.Set("opts", cache.Options)
+}
+
+type Engine interface{ Set(string, any) }
+`,
+	})
+	wantSet(t, outs(r), `produce nats "orders.created"`, "db redis HSet")
+}
+
+// The names the code gives: the MongoDB database and collections, the bucket.
+func TestGoStoreNames(t *testing.T) {
+	r := runSrc(t, map[string]string{
+		"internal/data/data.go": `package data
+
+import (
+	"context"
+	"os"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"go.mongodb.org/mongo-driver/mongo"
+)
+
+const CollectionUsers = "users"
+
+type Store struct {
+	cli    *mongo.Client
+	files  *s3.Client
+	bucket string
+}
+
+func New(cli *mongo.Client, files *s3.Client) *Store {
+	return &Store{cli: cli, files: files, bucket: os.Getenv("FILES_BUCKET")}
+}
+
+func (s *Store) Users(ctx context.Context) {
+	db := s.cli.Database("shop")
+	db.Collection(CollectionUsers).Find(ctx, nil)
+	s.files.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(s.bucket)})
+}
+`,
+	}, model.Config{Env: map[string]string{"FILES_BUCKET": "acme-invoices"}})
+	got := map[string]bool{}
+	for _, o := range r.Outbounds {
+		got[fmt.Sprintf("%s %s store=%s tables=%v", o.DB, o.Method, o.Store, o.Tables)] = true
+	}
+	for _, w := range []string{"mongodb connect store=shop tables=[]", "mongodb Collection store= tables=[users]", "s3 PutObject store=acme-invoices tables=[]"} {
+		if !got[w] {
+			t.Errorf("missing %q in %v", w, got)
+		}
+	}
+}

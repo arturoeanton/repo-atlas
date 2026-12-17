@@ -1,7 +1,9 @@
 package detect
 
 import (
+	"github.com/arturoeanton/repo-atlas/internal/analysis/gotypes"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/arturoeanton/repo-atlas/internal/analysis/model"
@@ -116,6 +118,12 @@ func (d *detector) messagingOut(c model.Call, recv string, ev model.Evidence) bo
 			n++
 		}
 		if n == 0 && broker != "" {
+			if ts := d.goNamed(c); len(ts) > 0 {
+				for _, t := range ts {
+					d.addOut(model.Outbound{Kind: model.OutProduce, Topic: t, Broker: broker, FromFunc: c.Func, Resolved: true, Evidence: ev})
+				}
+				return true
+			}
 			// The call publishes, but the topic's name comes from
 			// configuration or a variable: the edge to the broker is still a
 			// fact of the code. Topic "" = not named in the code.
@@ -239,6 +247,18 @@ func (d *detector) messagingEntry(c model.Call, recv string, ev model.Evidence) 
 			d.addEntry(model.Entry{Kind: model.EntryConsumer, Topic: t, Broker: broker, Handler: h, HandlerFunc: hf, Evidence: ev})
 			n++
 		}
+		if n == 0 && broker != "" {
+			if ts := d.goNamed(c); len(ts) > 0 {
+				// Kept aside: when the caller that names the queue is itself
+				// an entry («rmq.Consume(ctx, "wa.incoming", h)»), this
+				// wrapper is not a second consumer.
+				h, hf := d.consumerHandler(c)
+				for _, t := range ts {
+					d.namedConsumers = append(d.namedConsumers, model.Entry{Kind: model.EntryConsumer, Topic: t, Broker: broker, Handler: h, HandlerFunc: hf, Evidence: ev})
+				}
+				return true
+			}
+		}
 		return n > 0
 	}
 	switch {
@@ -360,4 +380,64 @@ func (d *detector) consumerHandler(c model.Call) (name, funcID string) {
 		}
 	}
 	return d.funcName(c.Func), c.Func
+}
+
+var topicNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{1,120}$`)
+
+// goNamed lists the topics or queues a Go call names through a value that
+// is not a literal at the call: a parameter («Publish(ctx, queue, data)»
+// called with "wa.outgoing"), a field, a constant of another package, or a
+// variable of the environment with the value the repo's configuration (or
+// the code's default) gives it.
+func (d *detector) goNamed(c model.Call) []string {
+	if !strings.HasSuffix(c.Path, ".go") {
+		return nil
+	}
+	if d.gt == nil {
+		d.gt = gotypes.Build(d.in.Sources)
+	}
+	fn := d.funcs[c.Func]
+	for _, a := range c.Args {
+		if a.Key != "" || a.Kind != "ident" && a.Kind != "other" || !identRe.MatchString(a.Value) {
+			continue
+		}
+		var names []string
+		for _, v := range d.gt.Values(c.Path, fn.Name, fn.Class, a.Value) {
+			t := v.Lit
+			if v.Env != "" {
+				if cv := strings.Trim(strings.TrimSpace(d.in.Config.Env[v.Env]), `"'`); cv != "" {
+					t = cv
+				}
+				t += v.Suffix
+			}
+			if !topicNameRe.MatchString(t) || strings.Contains(t, "://") || slices.Contains(names, t) {
+				continue
+			}
+			if names = append(names, t); len(names) >= 8 {
+				break
+			}
+		}
+		if len(names) > 0 {
+			return names
+		}
+	}
+	return nil
+}
+
+// flushNamedConsumers adds the consumers named through a parameter or the
+// configuration that no other entry already covers.
+func (d *detector) flushNamedConsumers() {
+	have := map[string]bool{}
+	for _, e := range d.out.Entries {
+		if e.Kind == model.EntryConsumer {
+			have[e.Broker+"|"+e.Topic] = true
+		}
+	}
+	for _, e := range d.namedConsumers {
+		if !have[e.Broker+"|"+e.Topic] {
+			have[e.Broker+"|"+e.Topic] = true
+			d.addEntry(e)
+		}
+	}
+	d.namedConsumers = nil
 }

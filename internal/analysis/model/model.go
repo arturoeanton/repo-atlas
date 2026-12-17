@@ -280,7 +280,10 @@ type Outbound struct {
 	Via      string   `json:"via,omitempty"` // DBVia: the wrapper method that receives the SQL
 	// System is the third-party system an http outbound reaches through its
 	// SDK (stripe, twilio, smtp…), and Op the SDK operation called.
-	System   string   `json:"system,omitempty"`
+	System string `json:"system,omitempty"`
+	// Store is the name the code gives the database or bucket of a db
+	// outbound (client.Database("shop"), Bucket: "invoices-prod").
+	Store    string   `json:"store,omitempty"`
 	Op       string   `json:"op,omitempty"`
 	Evidence Evidence `json:"evidence"`
 }
