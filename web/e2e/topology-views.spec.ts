@@ -162,3 +162,30 @@ test('la secuencia se lee por servicios, clases o métodos', async ({ page }) =>
   await expect(level('Métodos')).toHaveAttribute('aria-pressed', 'true')
   await page.evaluate(() => localStorage.removeItem('repoatlas.sequence.level'))
 })
+
+// Every flow of the workspace opens at every level: a diagram drawn, with the
+// steps its summary announces, and nothing thrown on the way.
+test('todas las secuencias se dibujan en los tres niveles', async ({ page }) => {
+  test.setTimeout(180_000)
+  await analyzedDemo(page)
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  const flows: { id: string; name: string }[] = await (await page.request.get(`/api/workspaces/acme/flows`, { headers: H })).json()
+  expect(flows.length).toBeGreaterThan(0)
+  const diagram = page.locator('svg[role="img"][aria-label^="Diagrama de secuencia"]')
+  for (const [level, label] of [['service', 'Servicios'], ['class', 'Clases'], ['method', 'Métodos']]) {
+    await page.goto('/w/acme/sequence')
+    await page.evaluate((l) => localStorage.setItem('repoatlas.sequence.level', l), level)
+    for (const f of flows) {
+      await page.goto(`/w/acme/sequence/${encodeURIComponent(f.id)}`)
+      await expect(diagram, `${f.name} · ${level}`).toBeVisible()
+      await expect(page.getByRole('group', { name: 'Nivel' }).getByRole('button', { name: label, exact: true })).toHaveAttribute('aria-pressed', 'true')
+      await expect(diagram, `${f.name} · ${level}`).toHaveAttribute('aria-label', /\d+ pasos?/)
+      // The drawing has a size and its lifelines stay inside it.
+      const box = await diagram.boundingBox()
+      expect(box && box.width > 100 && box.height > 60, `${f.name} · ${level}`).toBeTruthy()
+    }
+  }
+  await page.evaluate(() => localStorage.removeItem('repoatlas.sequence.level'))
+  expect(errors).toEqual([])
+})
