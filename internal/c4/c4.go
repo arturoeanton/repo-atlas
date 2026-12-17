@@ -350,6 +350,7 @@ func Build(name string, repos []model.RepoResult, topo graph.Topology, fl []flow
 			addRel(&b.m.Rels, b.relIx, Rel{From: personID, To: f, Label: "usa", Tech: "HTTPS"})
 		}
 	}
+	b.people(repos)
 	// A store or broker no container reaches is not drawn (the repo-level
 	// node of a repo whose programs each have their own database).
 	reached := map[string]bool{}
