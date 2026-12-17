@@ -1060,17 +1060,28 @@ func (b *builder) external(self string, o model.Outbound) {
 		} else if xlabel != host {
 			sub = host
 		}
-	} else if host == "" {
+	} else if host == "" || strings.ContainsAny(host, "{}$? ") {
 		// The URL comes from a variable (base+"/api/tags", srv.URL): say so
 		// instead of showing the variable name as if it were a host.
 		host, sub, conf = o.BaseRef, "URL en `"+o.BaseRef+"` · sin resolver", model.ConfLow
 		label = "API externa (URL dinámica)"
+		if host == "" || strings.ContainsAny(host, "{}$? ") {
+			// Not even a name to show: the address is computed at run time.
+			host, sub, id = "", "dirección calculada en ejecución · sin resolver", dynamicID
+		}
+	} else {
+		// A name of the network («shipping», an IP): a service that is not
+		// among the repos analysed, not a system outside the organisation.
+		sub = "servicio de la red · fuera del análisis"
 	}
 	if id == "" {
 		if host == "" {
 			return
 		}
 		id = ExternalID(host)
+	}
+	if label == "" {
+		label = "API externa (URL dinámica)"
 	}
 	if _, ok := b.parts[id]; !ok {
 		b.parts[id] = Participant{ID: id, Label: label, Kind: "ext", Subtitle: sub}

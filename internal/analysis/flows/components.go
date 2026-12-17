@@ -24,6 +24,9 @@ func ComponentID(repo, component string) string { return "cmp:" + repo + ":" + c
 // ExternalID is the participant of an HTTP host outside the workspace.
 func ExternalID(host string) string { return "ext:" + host }
 
+// dynamicID is the lifeline of the calls whose address has no name at all.
+const dynamicID = "ext:url-dinamica"
+
 // Actor participants that trigger an entry.
 const (
 	ActorClient    = "actor:client"
