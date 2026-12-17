@@ -280,6 +280,15 @@ const (
 	CoverageFromUpload   = "informe cargado"
 )
 
+// Exit is an error response a handler writes: the status code, the line
+// and the branch that leads to it («if user == nil», «except NotFound»),
+// empty when the line is not under a condition close by.
+type Exit struct {
+	Code int    `json:"code"`
+	Line int    `json:"line"`
+	When string `json:"when,omitempty"`
+}
+
 // Outbound kinds.
 const (
 	OutHTTP    = "http"
@@ -522,7 +531,10 @@ type RepoResult struct {
 	StateMachines []StateMachine   `json:"state_machines"`
 	Files         []FileInfo       `json:"files"`
 	StatusCodes   map[string][]int `json:"status_codes,omitempty"` // func id -> HTTP codes seen
-	TestRefs      map[string]int   `json:"test_refs,omitempty"`    // handler name -> test files that mention it
+	// Exits: func id -> the error responses a handler writes (code ≥ 400),
+	// each at its line and with the condition that guards it.
+	Exits    map[string][]Exit `json:"exits,omitempty"`
+	TestRefs map[string]int    `json:"test_refs,omitempty"` // handler name -> test files that mention it
 }
 
 // Kinds of a deployable unit.

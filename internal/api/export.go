@@ -231,6 +231,8 @@ func Mermaid(d Diagram) string {
 			switch s.Kind {
 			case flows.StepReturn:
 				arrow = "-->>"
+			case flows.StepError:
+				arrow = "--x"
 			case flows.StepEvent:
 				arrow = "-)"
 			}
@@ -425,6 +427,8 @@ func seqSVG(f flows.Flow) string {
 			color = "#D9822B"
 		case flows.StepReturn:
 			color = "#8A93A2"
+		case flows.StepError:
+			color = "#B42318"
 		}
 		if x1 == x2 { // call inside the same lifeline
 			fmt.Fprintf(&b, `<path d="M%d %d h30 v12 h-28" fill="none" stroke="%s" stroke-width="1.5"%s marker-end="url(#a)"/>`, x1, y-6, color, dash)

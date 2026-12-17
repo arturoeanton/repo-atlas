@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arturoeanton/repo-atlas/internal/analysis/flows"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/inspect"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/model"
 	"github.com/arturoeanton/repo-atlas/internal/c4"
@@ -86,7 +87,7 @@ func TestLocalDir(t *testing.T) {
 		}
 		with := 0
 		for _, f := range ws.Flows {
-			if len(f.Steps) > 1 {
+			if flows.Body(f.Steps) > 1 {
 				with++
 			}
 		}

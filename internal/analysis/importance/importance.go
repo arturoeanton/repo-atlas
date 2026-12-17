@@ -228,7 +228,7 @@ func Build(repos []model.RepoResult, topo graph.Topology, fl []flows.Flow) Theor
 			}
 		}
 		for _, s := range crit.Steps {
-			if s.Kind == flows.StepReturn {
+			if flows.IsAnswer(s.Kind) {
 				continue
 			}
 			addCrit(fileKey{s.Evidence.Repo, s.Evidence.Path})

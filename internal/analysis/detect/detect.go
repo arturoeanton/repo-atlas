@@ -39,6 +39,7 @@ type Result struct {
 	Entries     []model.Entry
 	Outbounds   []model.Outbound
 	StatusCodes map[string][]int
+	Exits       map[string][]model.Exit
 	DBVia       []model.Outbound
 	Clients     []model.ExternalClient
 	Dispatches  []model.Dispatch
@@ -140,6 +141,7 @@ func Run(in Input) Result {
 		}
 	}
 	d.out.StatusCodes = map[string][]int{}
+	d.out.Exits = map[string][]model.Exit{}
 	for _, f := range in.Facts.Functions {
 		d.funcs[f.ID] = f
 		d.byName[strings.ToLower(f.Name)] = append(d.byName[strings.ToLower(f.Name)], f)
@@ -1504,6 +1506,32 @@ var (
 	csResultCode = map[string]int{"Ok": 200, "Created": 201, "NotFound": 404, "BadRequest": 400, "Conflict": 409, "NoContent": 204, "Unauthorized": 401}
 )
 
+var guardRe = regexp.MustCompile(`^(?:\}\s*)?(?:if|else if|elif|else|catch|except|case|when|unless|default)\b`)
+
+// guardOf is the branch a line of a function is under: the nearest «if»,
+// «catch», «except» or «case» on that line or the three above it.
+func guardOf(lines []string, at int) string {
+	for i := at; i >= 0 && i >= at-3; i-- {
+		t := strings.TrimSpace(lines[i])
+		if !guardRe.MatchString(t) {
+			continue
+		}
+		t = strings.TrimSpace(strings.TrimPrefix(t, "}"))
+		if j := strings.Index(t, "{"); j > 0 && i == at {
+			t = t[:j] // «if (x == null) { return NotFound(); }»
+		}
+		t = strings.TrimSpace(strings.TrimRight(strings.TrimSpace(t), "{:"))
+		if t == "else" || t == "default" {
+			continue
+		}
+		if r := []rune(t); len(r) > 70 {
+			t = string(r[:69]) + "…"
+		}
+		return t
+	}
+	return ""
+}
+
 // statusCodes records the HTTP status codes each HTTP handler can return.
 func (d *detector) statusCodes() {
 	for _, e := range d.out.Entries {
@@ -1521,27 +1549,38 @@ func (d *detector) statusCodes() {
 		body := strings.Join(lines[f.Start-1:f.End], "\n")
 		seen := map[int]bool{}
 		var codes []int
-		add := func(c int) {
-			if c >= 100 && c < 600 && !seen[c] {
-				seen[c] = true
-				codes = append(codes, c)
+		var exits []model.Exit
+		add := func(c, off int) {
+			if c < 100 || c >= 600 || seen[c] {
+				return
+			}
+			seen[c] = true
+			codes = append(codes, c)
+			if c >= 400 {
+				rel := strings.Count(body[:off], "\n")
+				exits = append(exits, model.Exit{Code: c, Line: f.Start + rel, When: guardOf(lines[f.Start-1:f.End], rel)})
 			}
 		}
-		for _, m := range statusNameRe.FindAllStringSubmatch(body, -1) {
-			if c, ok := statusNames[m[1]]; ok {
-				add(c)
-			} else if n, err := strconv.Atoi(strings.TrimPrefix(strings.SplitN(m[1], "_", 2)[0], "")); err == nil {
-				add(n)
+		for _, m := range statusNameRe.FindAllStringSubmatchIndex(body, -1) {
+			name := body[m[2]:m[3]]
+			if c, ok := statusNames[name]; ok {
+				add(c, m[0])
+			} else if n, err := strconv.Atoi(strings.SplitN(name, "_", 2)[0]); err == nil {
+				add(n, m[0])
 			}
 		}
-		for _, m := range statusNumRe.FindAllStringSubmatch(body, -1) {
-			n, _ := strconv.Atoi(m[1])
-			add(n)
+		for _, m := range statusNumRe.FindAllStringSubmatchIndex(body, -1) {
+			n, _ := strconv.Atoi(body[m[2]:m[3]])
+			add(n, m[0])
 		}
 		if strings.HasSuffix(f.Path, ".cs") {
-			for _, m := range csResultRe.FindAllStringSubmatch(body, -1) {
-				add(csResultCode[m[1]])
+			for _, m := range csResultRe.FindAllStringSubmatchIndex(body, -1) {
+				add(csResultCode[body[m[2]:m[3]]], m[0])
 			}
+		}
+		sort.Slice(exits, func(i, j int) bool { return exits[i].Line < exits[j].Line })
+		if len(exits) > 0 {
+			d.out.Exits[f.ID] = exits
 		}
 		sort.Ints(codes)
 		if len(codes) > 0 {

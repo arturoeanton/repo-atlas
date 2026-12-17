@@ -59,6 +59,7 @@ const componentDetail: FlowDetail = {
       { n: 1, from: 'actor:client', to: 'cmp:billing-service:PaymentsController', label: 'GET /v1/payments/{}', kind: 'call', confidence: 'alta', evidence: { repo: 'billing-service', path: 'Controllers/PaymentsController.cs', line: 17 } },
       { n: 2, from: 'cmp:billing-service:PaymentsController', to: 'cmp:billing-service:PaymentRepository', label: 'PaymentRepository.Find()', kind: 'call', confidence: 'media', evidence: { repo: 'billing-service', path: 'Controllers/PaymentsController.cs', line: 20 } },
       { n: 3, from: 'cmp:billing-service:PaymentRepository', to: 'infra:postgres', label: 'SQL · Find · Payments', kind: 'call', confidence: 'alta', evidence: { repo: 'billing-service', path: 'Data/PaymentRepository.cs', line: 9 } },
+      { n: 4, from: 'cmp:billing-service:PaymentsController', to: 'actor:client', label: '404 Not Found · if (payment == null)', kind: 'error', confidence: 'alta', evidence: { repo: 'billing-service', path: 'Controllers/PaymentsController.cs', line: 23 } },
     ],
   },
 }
@@ -161,11 +162,15 @@ describe('SequencePage', () => {
 
   it('draws component lifelines of a flow that stays in one repo', async () => {
     render('/w/acme/sequence/getpayment')
-    expect(await screen.findByRole('img', { name: /Diagrama de secuencia de GetPayment: 3 pasos entre Cliente, PaymentsController, PaymentRepository, Postgres/ })).toBeInTheDocument()
+    expect(await screen.findByRole('img', { name: /Diagrama de secuencia de GetPayment: 3 pasos y 1 final de error entre Cliente, PaymentsController, PaymentRepository, Postgres/ })).toBeInTheDocument()
     expect(screen.getByText(/en 1 repositorio · 2 componentes internos y 1 componente de infraestructura \(Postgres\)/)).toBeInTheDocument()
     expect(screen.getByText('Controlador · billing-service')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Paso 2: PaymentsController llama a PaymentRepository, PaymentRepository.Find\(\)/ })).toBeInTheDocument()
     expect(screen.getByText('ASP.NET')).toBeInTheDocument()
+    // The error ending: an answer to the caller with the branch that leads to it.
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /Paso 4: PaymentsController responde con error a Cliente, 404 Not Found · if \(payment == null\)/ }))
+    expect(await screen.findByText('Paso 4 · Final de error')).toBeInTheDocument()
   })
 })
 

@@ -13,7 +13,7 @@ import { EndpointExplorer } from './sequence/EndpointExplorer'
 import { SequenceDiagram } from './sequence/SequenceDiagram'
 import { DiagramCard, LegendLine, Pill, SeverityBadge, SidePanel, SideLabel, confidenceColor } from './sequence/ui'
 
-const KIND_LABEL: Record<string, string> = { call: 'Llamada', return: 'Respuesta', event: 'Evento' }
+const KIND_LABEL: Record<string, string> = { call: 'Llamada', return: 'Respuesta', event: 'Evento', error: 'Final de error' }
 
 export default function SequencePage() {
   const { workspace = 'acme', flow: flowParam } = useParams()
@@ -73,6 +73,8 @@ function SequenceBody({ workspace, flowId, flows, flowsError, detail, loading, e
   const firstWithFindings = flow?.steps?.find((s) => (findings[String(s.n)]?.length ?? 0) > 0)?.n ?? null
   const selected = picked ?? firstWithFindings
   const steps = flow?.steps ?? []
+  const errorEnds = steps.filter((s) => s.kind === 'error').length
+  const bodySteps = steps.length - errorEnds
   const step = steps.find((s) => s.n === selected)
   const byId = new Map((flow?.participants ?? []).map((p) => [p.id, p]))
 
@@ -88,11 +90,12 @@ function SequenceBody({ workspace, flowId, flows, flowsError, detail, loading, e
         {/* Wrapper: the card's flex basis is a width, not a height, in this column. */}
         <div style={{ minWidth: 0, display: 'flex' }}>
         <DiagramCard label="Diagrama de secuencia" title="Diagrama de secuencia"
-          caption={flow ? `${flow.name} · ${steps.length} ${steps.length === 1 ? 'paso' : 'pasos'}` : undefined}
+          caption={flow ? `${flow.name} · ${bodySteps} ${bodySteps === 1 ? 'paso' : 'pasos'}${errorEnds ? ` · ${errorEnds} ${errorEnds === 1 ? 'final de error' : 'finales de error'}` : ''}` : undefined}
           legend={<>
             <LegendLine color="#6B7380">Llamada</LegendLine>
             <LegendLine color="#98A2B3" dashed>Respuesta</LegendLine>
             <LegendLine color="#2F5BEA">Evento</LegendLine>
+            {errorEnds > 0 && <LegendLine color="#B42318" dashed>Final de error</LegendLine>}
           </>}
           toolbar={flow && <FlowMeta detail={detail!} />}>
           {error ? <div className="error-box" style={{ margin: 16 }}>{error.message}</div>

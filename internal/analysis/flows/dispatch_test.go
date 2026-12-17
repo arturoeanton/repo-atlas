@@ -1,6 +1,7 @@
 package flows
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -48,7 +49,7 @@ func buildCS(t *testing.T, name string, files map[string]string, index string) [
 	}
 	cfg := model.Config{Infra: []model.InfraRef{{Kind: "postgres"}}}
 	d := detect.Run(detect.Input{Repo: name, Facts: facts, Config: cfg, Sources: src, CS: ix})
-	r := model.RepoResult{Repo: model.RepoRef{Name: name}, Facts: facts, Config: cfg, Entries: d.Entries, Outbounds: d.Outbounds, StatusCodes: d.StatusCodes, Dispatches: d.Dispatches}
+	r := model.RepoResult{Repo: model.RepoRef{Name: name}, Facts: facts, Config: cfg, Entries: d.Entries, Outbounds: d.Outbounds, StatusCodes: d.StatusCodes, Exits: d.Exits, Dispatches: d.Dispatches}
 	r.Type.Kind = model.KindService
 	repos := []model.RepoResult{r}
 	return BuildWithSources(repos, graph.Build(repos), map[string]map[string][]byte{name: src})
@@ -212,6 +213,7 @@ func TestCallBetweenProgramsOfOneRepo(t *testing.T) {
 		"src/checkout/main.go": `package main
 
 import (
+	"fmt"
 	"context"
 	"net/http"
 
@@ -345,7 +347,7 @@ func repoProtos(t *testing.T, name string, protos detect.ProtoIndex, files map[s
 	t.Helper()
 	r, src := repoOf(t, name, files)
 	d := detect.Run(detect.Input{Repo: name, Facts: r.Facts, Config: r.Config, Sources: src, Protos: protos})
-	r.Entries, r.Outbounds, r.StatusCodes = d.Entries, d.Outbounds, d.StatusCodes
+	r.Entries, r.Outbounds, r.StatusCodes, r.Exits = d.Entries, d.Outbounds, d.StatusCodes, d.Exits
 	return r, src
 }
 
@@ -445,5 +447,74 @@ public interface TransactionRepository extends CrudRepository<Transaction, Long>
 	}
 	if strings.Contains(got, "HistoryCache") {
 		t.Errorf("fue al loader de otra caché:\n%s", got)
+	}
+}
+
+// The error responses of a handler are alternative endings of its flow:
+// the code, the branch it is under and the line; they do not count as
+// what the flow does.
+func TestErrorEndingsOfAnEntry(t *testing.T) {
+	fl := build(t, "api", map[string]string{
+		"main.go": `package main
+
+import (
+	"fmt"
+	"encoding/json"
+	"net/http"
+)
+
+func main() {
+	http.HandleFunc("/orders", createOrder)
+	http.HandleFunc("/health", health)
+}
+
+func createOrder(w http.ResponseWriter, r *http.Request) {
+	var in order
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		http.Error(w, "bad body", http.StatusBadRequest)
+		return
+	}
+	if in.Total <= 0 {
+		w.WriteHeader(422)
+		return
+	}
+	if err := store(in); err != nil {
+		http.Error(w, "no", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+}
+
+func store(o order) error {
+	_, err := db.Exec("INSERT INTO orders (total) VALUES ($1)", o.Total)
+	return err
+}
+
+func health(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }
+`,
+	})
+	f := flowFor(t, fl, "ANY /orders")
+	var errs []string
+	for _, s := range f.Steps {
+		if s.Kind == StepError {
+			errs = append(errs, fmt.Sprintf("%s @ %s %s->%s", s.Label, strings.TrimSpace(s.Evidence.Snippet), s.From, s.To))
+		}
+	}
+	want := []string{
+		"400 Bad Request · if err := json.NewDecoder(r.Body).Decode(&in); err != nil @ http.Error(w, \"bad body\", http.StatusBadRequest) cmp:api:main->actor:client",
+		"422 Unprocessable Entity · if in.Total <= 0 @ w.WriteHeader(422) cmp:api:main->actor:client",
+		"500 Internal Server Error · if err := store(in); err != nil @ http.Error(w, \"no\", http.StatusInternalServerError) cmp:api:main->actor:client",
+	}
+	if strings.Join(errs, "\n") != strings.Join(want, "\n") {
+		t.Errorf("finales de error:\n%s\nquiero:\n%s", strings.Join(errs, "\n"), strings.Join(want, "\n"))
+	}
+	if last := f.Steps[len(f.Steps)-1]; last.Kind != StepError || last.N != len(f.Steps) {
+		t.Errorf("los errores van al final y numerados: %+v", last)
+	}
+	if Body(f.Steps) != len(f.Steps)-3 || Body(f.Steps) < 2 {
+		t.Errorf("Body = %d de %d", Body(f.Steps), len(f.Steps))
+	}
+	if h := flowFor(t, fl, "ANY /health"); Body(h.Steps) != len(h.Steps) {
+		t.Errorf("un handler sin errores tiene finales de error: %v", steps(h))
 	}
 }
