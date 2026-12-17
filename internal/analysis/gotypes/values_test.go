@@ -84,3 +84,25 @@ func relay(u string) {
 		t.Errorf("Strings must not report environment values: %v", s)
 	}
 }
+
+// One name for an interface and a struct of two packages: a value field of
+// the interface's package dispatches; a pointer or the struct's package is
+// the struct itself.
+func TestSameNameInterfaceAndStruct(t *testing.T) {
+	g := Build(map[string][]byte{
+		"ports/ports.go":  []byte("package ports\n\ntype Auth interface{ Login() string }\n"),
+		"svc/auth.go":     []byte("package svc\n\ntype Auth struct{}\n\nfunc (a *Auth) Login() string { return \"\" }\n"),
+		"other/impl.go":   []byte("package other\n\ntype Impl struct{}\n\nfunc (i *Impl) Login() string { return \"\" }\n"),
+		"web/handlers.go": []byte("package web\n\nimport (\n\t\"x/ports\"\n\t\"x/svc\"\n)\n\ntype H struct {\n\tp *svc.Auth\n\tv svc.Auth\n\ti ports.Auth\n}\n\nfunc (h *H) Run() {\n\th.p.Login()\n\th.v.Login()\n\th.i.Login()\n}\n"),
+	})
+	for callee, want := range map[string]string{"h.p.Login": "Auth/", "h.v.Login": "Auth/", "h.i.Login": "Impl/Auth"} {
+		rs := g.Resolve("web/handlers.go", "Run", "H", callee)
+		got := ""
+		for _, r := range rs {
+			got += r.Type + "/" + r.Iface
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", callee, got, want)
+		}
+	}
+}

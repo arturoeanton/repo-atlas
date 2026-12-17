@@ -31,6 +31,57 @@ type Index struct {
 	isigs    map[string]map[string]string // interface -> method -> signature
 	ext      extIndex                     // types of imported packages (ext.go)
 	str      strIndex                     // string values the code assigns (strvals.go)
+	// Two packages may declare a struct and an interface under one name
+	// (services.AuthService, ports.AuthService): where each lives, and
+	// how each field names its type, tell them apart.
+	ifaceDir  map[string]string   // interface -> package dir
+	structDir map[string]string   // type with methods or fields -> package dir
+	fieldRef  map[string]fieldRef // owner.field -> how the field names its type
+}
+
+// fieldRef is how a struct field names its type: «*services.AuthService» is
+// a pointer, qualified by «services», written in the owner's directory.
+type fieldRef struct {
+	ptr  bool
+	qual string
+	dir  string
+}
+
+func refOf(e ast.Expr, dir string) fieldRef {
+	r := fieldRef{dir: dir}
+	for {
+		switch t := e.(type) {
+		case *ast.StarExpr:
+			r.ptr, e = true, t.X
+			continue
+		case *ast.IndexExpr:
+			e = t.X
+			continue
+		case *ast.SelectorExpr:
+			if id, ok := t.X.(*ast.Ident); ok {
+				r.qual = id.Name
+			}
+		}
+		return r
+	}
+}
+
+// concrete says whether a field whose type name is both an interface and a
+// struct of the repo means the struct: a pointer is to the struct (nobody
+// points to an interface), and otherwise the package it is taken from
+// decides. When the code does not tell, it is not the struct.
+func (g *Index) concrete(t string, r fieldRef) bool {
+	if r.ptr {
+		return true
+	}
+	sd, id := g.structDir[t], g.ifaceDir[t]
+	if sd == "" || sd == id {
+		return false
+	}
+	if r.qual == "" {
+		return r.dir == sd
+	}
+	return path.Base(sd) == r.qual && path.Base(id) != r.qual
 }
 
 // signature renders a method's parameter and result types without package
@@ -146,6 +197,7 @@ func Build(src map[string][]byte) *Index {
 		structs: map[string]map[string]string{}, ifaces: map[string][]string{}, methods: map[string]map[string]bool{},
 		typeDir: map[string]string{}, vars: map[string]map[string]string{}, locals: map[string]map[string]string{}, dirNames: map[string][]string{},
 		msigs: map[string]map[string]string{}, isigs: map[string]map[string]string{},
+		ifaceDir: map[string]string{}, structDir: map[string]string{}, fieldRef: map[string]fieldRef{},
 	}
 	paths := make([]string, 0, len(src))
 	for p := range src {
@@ -183,12 +235,14 @@ func Build(src map[string][]byte) *Index {
 								bt := baseType(fl.Type)
 								for _, n := range fl.Names {
 									fields[n.Name] = bt
+									g.fieldRef[s.Name.Name+"."+n.Name] = refOf(fl.Type, dir)
 								}
 								if len(fl.Names) == 0 && bt != "" { // embedded
 									fields[bt] = bt
 								}
 							}
 							g.structs[s.Name.Name] = fields
+							g.structDir[s.Name.Name] = dir
 						case *ast.InterfaceType:
 							var ms []string
 							sigs := map[string]string{}
@@ -201,6 +255,7 @@ func Build(src map[string][]byte) *Index {
 								}
 							}
 							g.ifaces[s.Name.Name] = ms
+							g.ifaceDir[s.Name.Name] = dir
 							if s.TypeParams == nil { // Repo[T]: T is not compared textually
 								g.isigs[s.Name.Name] = sigs
 							}
@@ -338,12 +393,21 @@ func (g *Index) Resolve(p, fn, recv, callee string) []Target {
 	if t == "" {
 		return nil
 	}
+	var last *fieldRef
 	for _, field := range parts[1 : len(parts)-1] {
 		ft := g.structs[t][field]
 		if ft == "" {
 			return nil
 		}
+		if r, ok := g.fieldRef[t+"."+field]; ok {
+			last = &r
+		} else {
+			last = nil
+		}
 		t = ft
+	}
+	if _, both := g.ifaces[t]; both && last != nil && g.methods[t][method] && g.concrete(t, *last) {
+		return []Target{{Type: t, Conf: "alta"}}
 	}
 	if ms, ok := g.ifaces[t]; ok {
 		impls := g.implementers(t, ms)
