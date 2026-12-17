@@ -3,7 +3,7 @@ SHELL := /bin/bash
 GOLANGCI ?= $(shell command -v golangci-lint 2>/dev/null || echo $(HOME)/go/bin/golangci-lint)
 export TEST_DATABASE_URL ?= postgres://repoatlas:repoatlas@localhost:5432/repoatlas_test?sslmode=disable
 
-.PHONY: csindex help dev db api worker web seed-demo test test-go test-web e2e lint generate ai-bridge ai-check eval-ai build up down
+.PHONY: gate csindex help dev db api worker web seed-demo test test-go test-web e2e lint generate ai-bridge ai-check eval-ai build up down
 
 help: ## Lista las tareas
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*## "}{printf "  %-12s %s\n",$$1,$$2}'
@@ -42,6 +42,9 @@ test-web:
 
 e2e: ## Playwright (requiere API con seed-demo y Vite corriendo: make dev)
 	cd web && npm run e2e
+
+gate: ## Compuerta de validación: build, tests, lint, frontend y regresión del análisis sobre repos reales
+	scripts/gate.sh
 
 lint: ## golangci-lint + tsc
 	$(GOLANGCI) run ./...

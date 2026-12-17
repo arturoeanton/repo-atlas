@@ -1,0 +1,45 @@
+name: gate
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: repoatlas
+          POSTGRES_PASSWORD: repoatlas
+          POSTGRES_DB: repoatlas_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U repoatlas" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://repoatlas:repoatlas@localhost:5432/repoatlas_test?sslmode=disable
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      GATE_SKIP_LINT: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+      - run: cd web && npm ci
+      - name: Cache of the gate (public repos, NuGet packages)
+        uses: actions/cache@v4
+        with:
+          path: .gate
+          key: gate-${{ hashFiles('testdata/audit/repos.txt') }}
+      - run: scripts/gate.sh
+      - run: cd web && npm run typecheck

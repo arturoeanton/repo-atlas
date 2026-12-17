@@ -1,0 +1,8 @@
+# Public repos the regression gate analyzes, pinned by commit: name, URL, commit.
+# They are cloned read-only and only read; nothing in them is ever executed.
+eShop https://github.com/dotnet/eShop.git f75cb1d7f56b6a65dbe0eb578a3e8317a542d6bd
+full-stack-fastapi-template https://github.com/fastapi/full-stack-fastapi-template.git a79cf1cd4c4b3884b24a9361844726736ae423fb
+microservices-demo https://github.com/GoogleCloudPlatform/microservices-demo.git bf5eb8237cf98aa42c3c94fd331c038738843646
+node-express-realworld-example-app https://github.com/gothinkster/node-express-realworld-example-app.git 30b68e1e881462b2f4164ea09ab4c4f5699c7b0b
+bank-of-anthos https://github.com/GoogleCloudPlatform/bank-of-anthos.git f86183a9952882d77c8ed30f8e48f051ec585c51
+opentelemetry-demo https://github.com/open-telemetry/opentelemetry-demo.git 0c6828312fa25c2562310b6771b91cf9c7e56d46
