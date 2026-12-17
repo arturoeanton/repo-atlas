@@ -129,3 +129,38 @@ func TestAssemblies(t *testing.T) {
 		t.Errorf("second run asked the feed again: %v", asked[n:])
 	}
 }
+
+// An entry unpacked before manifests were kept has no dependencies to
+// follow: it is fetched again, so an old cache gives what a fresh one does.
+func TestCacheEntryWithoutManifestIsFetchedAgain(t *testing.T) {
+	pkg := nupkg(t, map[string]string{"lib/net8.0/Npgsql.dll": "new", "Npgsql.nuspec": "<x/>"})
+	fetched := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".nupkg") {
+			fetched++
+			w.Write(pkg) //nolint:errcheck // test server
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	repo, cache := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(repo, "a.csproj"), `<PackageReference Include="Npgsql" Version="8.0.3" />`)
+	old := filepath.Join(cache, "npgsql", "8.0.3")
+	write(t, filepath.Join(old, "Npgsql.dll"), "old")
+	write(t, filepath.Join(old, ".ok"), "")
+	r := Resolver{Cache: cache, Feed: srv.URL}
+	dlls, _ := r.Assemblies(context.Background(), repo)
+	if fetched != 1 || len(dlls) != 1 {
+		t.Fatalf("fetched=%d dlls=%v", fetched, dlls)
+	}
+	if b, _ := os.ReadFile(dlls[0]); string(b) != "new" {
+		t.Errorf("the old entry was kept: %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(old, nuspecName)); err != nil {
+		t.Error("the manifest was not kept")
+	}
+	if r.Assemblies(context.Background(), repo); fetched != 1 {
+		t.Errorf("a whole entry was fetched again (%d)", fetched)
+	}
+}
