@@ -144,11 +144,17 @@ func Services(repo string, inv model.Inventory, src map[string][]byte, env map[s
 	}
 	k8s := append(append([]string(nil), inv.K8s...), inv.Helm...)
 	sort.Strings(k8s)
+	// ConfigMaps are declared apart from the workloads that take their
+	// environment from them (envFrom).
+	maps := map[string]map[string]string{}
+	for _, p := range k8s {
+		k8sConfigMaps(p, src[p], maps)
+	}
 	for _, p := range k8s {
 		if strings.EqualFold(path.Base(p), "chart.yaml") {
 			continue
 		}
-		k8sServices(p, src[p], env, add)
+		k8sServices(p, src[p], env, maps, add)
 	}
 	var cs []string
 	for p, b := range src {
@@ -249,7 +255,41 @@ func composeServices(p string, b []byte, env map[string]string, add func(model.D
 
 var workloadKinds = map[string]bool{"Deployment": true, "StatefulSet": true, "DaemonSet": true, "CronJob": true, "Job": true, "Rollout": true}
 
-func k8sServices(p string, b []byte, env map[string]string, add func(model.DeclaredService)) {
+// k8sConfigMaps collects the data of the ConfigMaps of a manifest.
+//
+// Overlays of the same repo redeclare a ConfigMap under the same name: the
+// one that counts for a workload is the one declared beside it, so each is
+// kept by directory, and by name alone only the first time it is seen.
+func k8sConfigMaps(p string, b []byte, maps map[string]map[string]string) {
+	if !bytes.Contains(b, []byte("ConfigMap")) {
+		return
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	for {
+		var doc map[string]any
+		if err := dec.Decode(&doc); err != nil {
+			return
+		}
+		meta, _ := doc["metadata"].(map[string]any)
+		name, _ := meta["name"].(string)
+		data, _ := doc["data"].(map[string]any)
+		if kind, _ := doc["kind"].(string); kind != "ConfigMap" || name == "" || len(data) == 0 || len(maps) >= 200 {
+			continue
+		}
+		m := map[string]string{}
+		for k, v := range data {
+			if s := fmt.Sprint(v); keepEnv(k, s) {
+				m[k] = s
+			}
+		}
+		maps[path.Dir(p)+"\x00"+name] = m
+		if _, seen := maps[name]; !seen {
+			maps[name] = m
+		}
+	}
+}
+
+func k8sServices(p string, b []byte, env map[string]string, maps map[string]map[string]string, add func(model.DeclaredService)) {
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	type svc struct {
 		name string
@@ -289,6 +329,19 @@ func k8sServices(p string, b []byte, env map[string]string, add func(model.Decla
 						cm, _ := c.(map[string]any)
 						if img, _ := cm["image"].(string); img != "" && d.Image == "" {
 							d.Image = img
+						}
+						from, _ := cm["envFrom"].([]any)
+						for _, f := range from {
+							fm, _ := f.(map[string]any)
+							ref, _ := fm["configMapRef"].(map[string]any)
+							n, _ := ref["name"].(string)
+							m, beside := maps[path.Dir(p)+"\x00"+n]
+							if !beside {
+								m = maps[n]
+							}
+							for k, v := range m {
+								d.Env[k] = v
+							}
 						}
 						es, _ := cm["env"].([]any)
 						for _, e := range es {

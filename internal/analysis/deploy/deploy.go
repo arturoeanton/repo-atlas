@@ -318,6 +318,59 @@ func Units(in Input) []model.Deployable {
 			Evidence: model.Evidence{Repo: in.Repo, Path: df, Line: 1}}})
 	}
 
+	// A manifest that says by itself that it builds a program to run: a
+	// Spring Boot or jib build, a package.json with a start script, a
+	// Python project with scripts or a Django manage.py, a Procfile. No
+	// Dockerfile is needed for it to be something that is deployed.
+	manifests := append([]string(nil), in.Inv.Manifests...)
+	sort.Strings(manifests)
+	for _, mf := range manifests {
+		d, base := dirOf(mf), path.Base(mf)
+		runs := ""
+		switch base {
+		case "pom.xml", "build.gradle", "build.gradle.kts":
+			if m := jvmRunRe.Find(in.Read(mf)); m != nil {
+				runs = jvmRunName(string(m)) + " (" + base + ")"
+			}
+		case "package.json":
+			if m := npmStartRe.FindSubmatch(in.Read(mf)); m != nil && !npmToolRe.Match(m[1]) {
+				runs = "npm start (package.json)"
+			}
+		case "pyproject.toml":
+			if pyScriptsRe.Match(in.Read(mf)) {
+				runs = "scripts (pyproject.toml)"
+			}
+		case "requirements.txt", "Pipfile", "setup.py":
+			if len(in.Read(path.Join(d, "manage.py"))) > 0 {
+				runs = "Django (manage.py)"
+			} else if len(in.Read(path.Join(d, "Procfile"))) > 0 {
+				runs = "Procfile"
+			}
+		}
+		if runs == "" {
+			continue
+		}
+		covered := false
+		for _, u := range us {
+			if within(u.Dir, d) || u.Dir != "" && within(d, u.Dir) {
+				covered = true // a unit lives there, below it, or it is part of one
+			}
+		}
+		if covered {
+			continue
+		}
+		name := path.Base(d)
+		if d == "" {
+			name = in.Repo
+		}
+		kind, ui := model.UnitApp, false
+		if base == "package.json" && webDepRe.Match(in.Read(mf)) {
+			kind, ui = model.UnitWeb, true
+		}
+		add(&unit{Deployable: model.Deployable{Name: name, Dir: d, Kind: kind, Lang: manifestLang(base), UI: ui, Runs: runs,
+			Evidence: model.Evidence{Repo: in.Repo, Path: mf, Line: 1}}})
+	}
+
 	sort.Slice(us, func(i, j int) bool { return us[i].Dir < us[j].Dir })
 	owners := func(p string) []*unit {
 		if p == "" {
@@ -445,6 +498,28 @@ func Units(in Input) []model.Deployable {
 		out = append(out, u.Deployable)
 	}
 	return out
+}
+
+var (
+	jvmRunRe    = regexp.MustCompile(`spring-boot-maven-plugin|org\.springframework\.boot|jib-maven-plugin|com\.google\.cloud\.tools\.jib|quarkus-maven-plugin|io\.quarkus|io\.micronaut\.application|mainClass`)
+	npmStartRe  = regexp.MustCompile(`"start"\s*:\s*"([^"]{1,200})"`)
+	npmToolRe   = regexp.MustCompile(`^\s*(?:storybook|start-storybook|docusaurus|expo|react-native|electron|gulp|grunt|turbo|lerna|nx|concurrently|npm-run-all|run-[ps]|docker|make)\b`)
+	pyScriptsRe = regexp.MustCompile(`(?m)^\[(?:project\.scripts|tool\.poetry\.scripts)\]`)
+)
+
+// jvmRunName names what a JVM build file says it runs.
+func jvmRunName(m string) string {
+	switch {
+	case strings.Contains(m, "spring"):
+		return "Spring Boot"
+	case strings.Contains(m, "jib"):
+		return "jib"
+	case strings.Contains(m, "quarkus"):
+		return "Quarkus"
+	case strings.Contains(m, "micronaut"):
+		return "Micronaut"
+	}
+	return "aplicación JVM"
 }
 
 func manifestLang(m string) string {

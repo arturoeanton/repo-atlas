@@ -111,3 +111,48 @@ func TestImageKind(t *testing.T) {
 		}
 	}
 }
+
+// A workload takes its environment from ConfigMaps declared in another
+// file; an overlay that redeclares the map under the same name does not
+// change what the workload beside the first one gets.
+func TestConfigMapEnvironment(t *testing.T) {
+	src := map[string][]byte{
+		"k8s/config.yaml": []byte(`apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: service-api-config
+data:
+  ORDERS_API_ADDR: "orders:8080"
+  DEMO_LOGIN_PASSWORD: "hunter2"
+`),
+		"k8s/frontend.yaml": []byte(`apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+spec:
+  template:
+    spec:
+      containers:
+        - name: front
+          image: acme/frontend:1
+          envFrom:
+            - configMapRef:
+                name: service-api-config
+`),
+		"overlays/monolith/config.yaml": []byte(`apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: service-api-config
+data:
+  ORDERS_API_ADDR: "monolith.internal:80"
+`),
+	}
+	inv := model.Inventory{K8s: []string{"overlays/monolith/config.yaml", "k8s/frontend.yaml", "k8s/config.yaml"}}
+	f := find(t, Services("r", inv, src, nil), "frontend")
+	if f.Env["ORDERS_API_ADDR"] != "orders:8080" {
+		t.Errorf("frontend env: %+v", f.Env)
+	}
+	if _, ok := f.Env["DEMO_LOGIN_PASSWORD"]; ok {
+		t.Error("a credential of the ConfigMap was kept")
+	}
+}
