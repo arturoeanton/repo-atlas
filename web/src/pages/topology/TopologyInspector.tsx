@@ -32,6 +32,7 @@ function Actions({ slug, ws, flows, repos, children }: { slug: string; ws: Works
 
 /** "Java 21 · Spring" from runtime "Java 21" and subtitle "Java · Spring". */
 function metaLine(n: GraphNode): string {
+  if (n.kind === 'external') return 'Sistema externo · fuera del workspace'
   if (n.kind === 'infra') return n.subtitle || 'Infraestructura'
   const base = n.runtime || n.lang || ''
   let rest = n.subtitle || ''
@@ -51,7 +52,7 @@ export function NodeInspector({ node, slug, ws, flows, clients = [], repos = [] 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <h2 className="gv-title">{node.label}</h2>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
-              <span aria-hidden="true" className="lang-dot" style={{ background: node.kind === 'infra' ? '#98A2B3' : langColor(node.lang) }} />
+              <span aria-hidden="true" className="lang-dot" style={{ background: node.kind === 'infra' ? '#98A2B3' : node.kind === 'external' ? '#D97706' : langColor(node.lang) }} />
               {metaLine(node)}
             </span>
           </div>
@@ -59,7 +60,7 @@ export function NodeInspector({ node, slug, ws, flows, clients = [], repos = [] 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <Field label="Entradas"><FlowLines items={node.inputs} /></Field>
           <Field label="Salidas"><FlowLines items={node.outputs} /></Field>
-          {node.kind === 'infra'
+          {node.kind !== 'repo'
             ? <Field label="Tópicos">{node.topics?.length ? node.topics.map((t, i) => <span key={t}>{i > 0 && ', '}<code>{t}</code></span>) : undefined}</Field>
             : <Field label="Propietario (CODEOWNERS)">{node.owners?.length ? node.owners.join(', ') : undefined}</Field>}
         </div>

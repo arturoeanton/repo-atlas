@@ -34,6 +34,41 @@ func TestLocalDir(t *testing.T) {
 		}
 	}
 	fmt.Println("flows", len(ws.Flows))
+	// RA_AUDIT=1: only the topology summary (outbounds grouped, edges).
+	if os.Getenv("RA_AUDIT") != "" {
+		for _, r := range ws.Repos {
+			grp := map[string]int{}
+			for _, o := range r.Outbounds {
+				grp[fmt.Sprintf("%s db=%s host=%s", o.Kind, o.DB, o.Host)]++
+			}
+			for k, n := range grp {
+				fmt.Printf("AUD-O %s ×%d\n", k, n)
+			}
+			kinds := map[string]int{}
+			for _, e := range r.Entries {
+				kinds[e.Kind]++
+			}
+			fmt.Println("AUD-E", kinds, "type", r.Type.Kind)
+		}
+		for _, e := range ws.Topology.Edges {
+			ev := ""
+			if len(e.Evidence) > 0 {
+				ev = fmt.Sprintf("%s:%d", e.Evidence[0].Path, e.Evidence[0].Line)
+			}
+			fmt.Printf("AUD-EDGE %s -> %s [%s/%s/%s] %s @ %s\n", e.From, e.To, e.Kind, e.Protocol, e.Confidence, e.Label, ev)
+		}
+		for _, n := range ws.Topology.Nodes {
+			fmt.Printf("AUD-NODE %s %s %s\n", n.ID, n.Kind, n.Label)
+		}
+		with := 0
+		for _, f := range ws.Flows {
+			if len(f.Steps) > 1 {
+				with++
+			}
+		}
+		fmt.Println("AUD-FLOWS", len(ws.Flows), "with>1 step", with)
+		return
+	}
 	for _, r := range ws.Repos {
 		fmt.Println("HEALTH", r.Repo.Name, r.Code.Health, r.Code.HealthDetail)
 		for _, sm := range r.StateMachines {

@@ -132,7 +132,7 @@ func (r *PgRepo) Save(x any) error {
 		`call cmp:inv:InvoiceService -> cmp:inv:Service "Service.Create()" media`,
 		`call cmp:inv:Service -> cmp:inv:Repo "Repo.Save()" media`,
 		`call cmp:inv:Repo -> cmp:inv:PgRepo "PgRepo.Save()" media`,
-		`call cmp:inv:PgRepo -> infra:postgres "SQL · Exec · invoices" alta`)
+		`call cmp:inv:PgRepo -> infra:postgres/@inv "SQL · Exec · invoices" alta`)
 	if f.CrossRepo || f.Group != "Handler" || f.Method != "POST" || f.Route != "/invoices" {
 		t.Errorf("flow metadata: %+v", f)
 	}
@@ -184,7 +184,7 @@ func (m *MemoryStore) Find(q string) error { return nil }
 		`call cmp:scim:scim/router -> cmp:scim:Store "Store.Find()" baja`,
 		`call cmp:scim:Store -> cmp:scim:MemoryStore "alt: MemoryStore.Find()" baja`,
 		`call cmp:scim:Store -> cmp:scim:SQLiteStore "alt: SQLiteStore.Find()" baja`,
-		`call cmp:scim:SQLiteStore -> infra:postgres "SQL · Query · resources" alta`)
+		`call cmp:scim:SQLiteStore -> infra:postgres/@scim "SQL · Query · resources" alta`)
 }
 
 // Spring: controller -> service (field type) -> repository (Spring Data).
@@ -214,7 +214,7 @@ public class OrderServiceImpl implements OrderService {
 		`call actor:client -> cmp:shop:OrderController "GET /orders" alta`,
 		`call cmp:shop:OrderController -> cmp:shop:OrderService "OrderService.findAll()" media`,
 		`call cmp:shop:OrderService -> cmp:shop:OrderServiceImpl "OrderServiceImpl.findAll()" media`,
-		`call cmp:shop:OrderServiceImpl -> infra:postgres "SQL · findAll · Order" alta`)
+		`call cmp:shop:OrderServiceImpl -> infra:postgres/@shop "SQL · findAll · Order" alta`)
 }
 
 // C#: two implementations, the DI registration decides.

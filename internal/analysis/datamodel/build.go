@@ -9,10 +9,18 @@ import (
 
 	"github.com/arturoeanton/repo-atlas/internal/analysis/detect"
 	"github.com/arturoeanton/repo-atlas/internal/analysis/model"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/sdk"
 	"github.com/arturoeanton/repo-atlas/internal/graph"
 )
 
 var sqlKinds = map[string]bool{"postgres": true, "mysql": true, "sqlserver": true, "sqlite": true, "mongodb": true, "oracle": true, "mariadb": true}
+
+// tableStore reports whether a store holds tables or collections (a
+// relational or document database), not a cache, a bucket or an index.
+func tableStore(kind string) bool {
+	c := sdk.CatOf(kind)
+	return c == sdk.CatSQL || c == sdk.CatDoc || c == ""
+}
 
 // repoDBKind names the database a repo talks to: the SQL edges of the
 // topology, then its db outbounds, its infra references and ORM config.
@@ -20,12 +28,12 @@ func repoDBKind(r model.RepoResult, rd RepoData, topo graph.Topology) string {
 	count := map[string]int{}
 	from := graph.RepoNodeID(r.Repo.Name)
 	for _, e := range topo.Edges {
-		if e.From == from && e.Protocol == "SQL" && strings.HasPrefix(e.To, "infra:") {
-			count[strings.TrimPrefix(e.To, "infra:")] += len(e.Evidence) + 1
+		if e.From == from && e.Kind == graph.EdgeSync && strings.HasPrefix(e.To, "infra:") && tableStore(graph.InfraKind(e.To)) {
+			count[graph.InfraKind(e.To)] += len(e.Evidence) + 1
 		}
 	}
 	for _, o := range r.Outbounds {
-		if o.Kind == model.OutDB && o.DB != "" {
+		if o.Kind == model.OutDB && o.DB != "" && tableStore(o.DB) {
 			count[o.DB]++
 		}
 	}
@@ -67,12 +75,12 @@ func repoDBKind(r model.RepoResult, rd RepoData, topo graph.Topology) string {
 func viaDBKind(from string, topo graph.Topology) string {
 	kinds := map[string]bool{}
 	for _, e := range topo.Edges {
-		if e.From != from || !strings.HasPrefix(e.To, "repo:") || e.Protocol == "SQL" {
+		if e.From != from || !strings.HasPrefix(e.To, "repo:") {
 			continue
 		}
 		for _, g := range topo.Edges {
-			if g.From == e.To && g.Protocol == "SQL" && strings.HasPrefix(g.To, "infra:") {
-				kinds[strings.TrimPrefix(g.To, "infra:")] = true
+			if g.From == e.To && g.Kind == graph.EdgeSync && strings.HasPrefix(g.To, "infra:") && tableStore(graph.InfraKind(g.To)) {
+				kinds[graph.InfraKind(g.To)] = true
 			}
 		}
 	}

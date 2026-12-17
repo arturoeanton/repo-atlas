@@ -29,6 +29,8 @@ type Index struct {
 	dirNames map[string][]string          // package dir base -> dirs
 	msigs    map[string]map[string]string // type -> method -> signature
 	isigs    map[string]map[string]string // interface -> method -> signature
+	ext      extIndex                     // types of imported packages (ext.go)
+	str      strIndex                     // string values the code assigns (strvals.go)
 }
 
 // signature renders a method's parameter and result types without package
@@ -150,12 +152,15 @@ func Build(src map[string][]byte) *Index {
 	}
 	sort.Strings(paths)
 	seenDir := map[string]bool{}
+	var parsed []parsedFile
+	defer func() { g.buildExt(parsed); g.buildStrings(parsed) }()
 	for _, p := range paths {
 		fset := token.NewFileSet()
 		f, _ := parser.ParseFile(fset, p, src[p], parser.SkipObjectResolution)
 		if f == nil {
 			continue
 		}
+		parsed = append(parsed, parsedFile{p, f})
 		dir := path.Dir(p)
 		if !seenDir[dir] {
 			seenDir[dir] = true

@@ -4,29 +4,33 @@ package graph
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/arturoeanton/repo-atlas/internal/analysis/model"
+	"github.com/arturoeanton/repo-atlas/internal/analysis/sdk"
 )
 
 // Node is a repo, an infrastructure component or an external system.
 type Node struct {
-	ID       string           `json:"id"`
-	Kind     string           `json:"kind"` // repo | infra
-	Label    string           `json:"label"`
-	Repo     string           `json:"repo,omitempty"`
-	RepoID   int64            `json:"repo_id,omitempty"`
-	Lang     string           `json:"lang,omitempty"`
-	Runtime  string           `json:"runtime,omitempty"`
-	Subtitle string           `json:"subtitle"`
-	RepoKind string           `json:"repo_kind,omitempty"`
-	Owners   []string         `json:"owners,omitempty"`
-	Inputs   []string         `json:"inputs"`
-	Outputs  []string         `json:"outputs"`
-	Topics   []string         `json:"topics,omitempty"`
-	Evidence []model.Evidence `json:"evidence"`
-	Findings []model.Finding  `json:"findings"`
+	ID       string   `json:"id"`
+	Kind     string   `json:"kind"` // repo | infra | external
+	Label    string   `json:"label"`
+	Repo     string   `json:"repo,omitempty"`
+	RepoID   int64    `json:"repo_id,omitempty"`
+	Lang     string   `json:"lang,omitempty"`
+	Runtime  string   `json:"runtime,omitempty"`
+	Subtitle string   `json:"subtitle"`
+	RepoKind string   `json:"repo_kind,omitempty"`
+	Owners   []string `json:"owners,omitempty"`
+	Inputs   []string `json:"inputs"`
+	Outputs  []string `json:"outputs"`
+	Topics   []string `json:"topics,omitempty"`
+	// InfraKind is the kind of an infra node (postgres, kafka, s3…).
+	InfraKind string           `json:"infra_kind,omitempty"`
+	Evidence  []model.Evidence `json:"evidence"`
+	Findings  []model.Finding  `json:"findings"`
 }
 
 // Edge kinds.
@@ -68,20 +72,96 @@ func RepoNodeID(name string) string { return "repo:" + name }
 // InfraNodeID returns the node id of an infra component.
 func InfraNodeID(kind string) string { return "infra:" + kind }
 
-var infraLabel = map[string]string{
-	"kafka": "Kafka", "postgres": "PostgreSQL", "mysql": "MySQL", "mongodb": "MongoDB", "redis": "Redis",
-	"rabbitmq": "RabbitMQ", "sqs": "SQS", "jms": "JMS", "db": "Base de datos", "sqlserver": "SQL Server",
-	"nats": "NATS", "sns": "SNS", "servicebus": "Azure Service Bus", "celery": "Celery", "bullmq": "BullMQ",
-	"sqlite": "SQLite", "oracle": "Oracle", "mariadb": "MariaDB", "couchbase": "Couchbase", "cassandra": "Cassandra",
-	"dynamodb": "DynamoDB", "elasticsearch": "Elasticsearch", "bolt": "BoltDB", "badger": "Badger",
+// InfraLabel returns the display name of an infra kind.
+func InfraLabel(k string) string { return sdk.Label(k) }
+
+// StoreProtocol is the protocol of an edge to a data store: SQL for the
+// relational engines, the store's own name for the rest (Redis, S3…).
+func StoreProtocol(kind string) string {
+	if c := sdk.CatOf(kind); c == sdk.CatSQL || c == "" {
+		return "SQL"
+	}
+	return sdk.Label(kind)
 }
 
-// InfraLabel returns the display name of an infra kind.
-func InfraLabel(k string) string {
-	if l, ok := infraLabel[k]; ok {
-		return l
+// InfraKind is the kind of an infra node id: «infra:postgres/billing» →
+// postgres, «infra:kafka» → kafka.
+func InfraKind(id string) string {
+	k := strings.TrimPrefix(id, "infra:")
+	if i := strings.IndexByte(k, '/'); i >= 0 {
+		k = k[:i]
 	}
 	return k
+}
+
+// Names that say nothing about which database it is: every project's
+// compose file calls it «postgres» or «app».
+var genericDBNames = map[string]bool{
+	"postgres": true, "app": true, "db": true, "database": true, "test": true, "dev": true, "mydb": true, "main": true, "public": true,
+	"default": true, "mysql": true, "root": true, "master": true, "data": true, "local": true, "example": true, "sample": true, "demo": true,
+}
+
+// StoreName is the name of the database of that kind a repo's configuration
+// declares (connection strings, compose), when it declares exactly one.
+func StoreName(r model.RepoResult, kind string) string {
+	name := ""
+	for _, i := range r.Config.Infra {
+		if i.Kind != kind || i.Database == "" {
+			continue
+		}
+		n := strings.ToLower(i.Database)
+		if name != "" && name != n {
+			return ""
+		}
+		name = n
+	}
+	if genericDBNames[name] {
+		return ""
+	}
+	return name
+}
+
+// StoreNodeID is the node of a repo's data store. Each service has its own
+// database, cache or bucket unless the configuration says otherwise: two
+// repos share a node only when both declare the same database name. That is
+// what makes a shared database visible, instead of drawing every PostgreSQL
+// of the workspace as one.
+func StoreNodeID(r model.RepoResult, kind string) string {
+	if n := StoreName(r, kind); n != "" {
+		return InfraNodeID(kind) + "/" + n
+	}
+	return InfraNodeID(kind) + "/@" + r.Repo.Name
+}
+
+// ExternalNodeID is the node id of a system outside the workspace.
+func ExternalNodeID(key string) string { return "ext:" + key }
+
+var ipRe = regexp.MustCompile(`^[\d.:\[\]a-fA-F]+$`)
+
+// External identifies the system outside the workspace an http outbound
+// reaches: the one its SDK names (Stripe, SMTP) or a public host. A host
+// inside the network (localhost, an IP, a bare service name) is not an
+// external system: nothing in the code says what it is.
+func External(o model.Outbound) (id, label string, ok bool) {
+	if o.System != "" {
+		return ExternalNodeID(o.System), sdk.Label(o.System), true
+	}
+	h := strings.ToLower(o.Host)
+	if i := strings.LastIndexByte(h, ':'); i > 0 && !strings.Contains(h, "]") {
+		h = h[:i]
+	}
+	if h == "" || !strings.Contains(h, ".") || strings.ContainsAny(h, "{}$ ") || ipRe.MatchString(h) || h == "localhost" {
+		return "", "", false
+	}
+	for _, suf := range []string{".local", ".internal", ".svc", ".cluster.local", ".localhost", ".test", ".example", ".lan", "example.com", "example.org"} {
+		if strings.HasSuffix(h, suf) {
+			return "", "", false
+		}
+	}
+	if k := sdk.ByHost(h); k != "" {
+		return ExternalNodeID(k), sdk.Label(k), true
+	}
+	return ExternalNodeID(h), h, true
 }
 
 func routeMatch(entry, out string) bool {
@@ -244,6 +324,8 @@ func Build(repos []model.RepoResult) Topology {
 		return e
 	}
 	infraUsed := map[string]bool{}
+	externals := map[string]string{}    // node id -> label
+	storeRepos := map[string][]string{} // store node id -> repos that use it
 	topicsBy := map[string]map[string]bool{}
 
 	for _, r := range repos {
@@ -298,6 +380,21 @@ func Build(repos []model.RepoResult) Topology {
 				}
 				if target == "" {
 					t.Unmatched = append(t.Unmatched, o)
+					// A system outside the workspace (C4: external system).
+					if id, label, ok := External(o); ok {
+						externals[id] = label
+						proto, what := "HTTP", strings.TrimSpace(o.Method+" "+o.Route)
+						if o.System != "" {
+							proto, what = "API", o.Op
+							if o.System == "smtp" {
+								proto = "SMTP"
+							}
+						}
+						e := addEdge(from, id, EdgeSync, proto, proto, confFor(o.Resolved), o.Evidence)
+						if what != "" && len(e.Routes) < 12 && !contains(e.Routes, what) {
+							e.Routes = append(e.Routes, what)
+						}
+					}
 					continue
 				}
 				e := addEdge(from, RepoNodeID(target), EdgeSync, "HTTP", "HTTP", conf, o.Evidence)
@@ -334,16 +431,22 @@ func Build(repos []model.RepoResult) Topology {
 				if topicsBy[o.Broker] == nil {
 					topicsBy[o.Broker] = map[string]bool{}
 				}
-				topicsBy[o.Broker][o.Topic] = true
 				e := addEdge(from, infra, EdgeAsync, InfraLabel(o.Broker), "publica", model.ConfHigh, o.Evidence)
+				if o.Topic == "" {
+					continue // the topic's name is not in the code
+				}
+				topicsBy[o.Broker][o.Topic] = true
 				if !contains(e.Topics, o.Topic) {
 					e.Topics = append(e.Topics, o.Topic)
 				}
 				t.Links[o.ID] = append(t.Links[o.ID], t.Consumers[o.Broker+"|"+o.Topic]...)
 			case model.OutDB:
-				infraUsed[o.DB] = true
-				e := addEdge(from, InfraNodeID(o.DB), EdgeSync, "SQL", sqlLabel(o.DB), confFor(o.Resolved), o.Evidence)
-				addTables(e, o, sqlLabel(o.DB))
+				sid := StoreNodeID(r, o.DB)
+				infraUsed[strings.TrimPrefix(sid, "infra:")] = true
+				storeRepos[sid] = appendUniq(storeRepos[sid], r.Repo.Name)
+				proto := StoreProtocol(o.DB)
+				e := addEdge(from, sid, EdgeSync, proto, proto, confFor(o.Resolved), o.Evidence)
+				addTables(e, o, proto)
 			}
 		}
 		for _, e := range r.Entries {
@@ -388,17 +491,6 @@ func Build(repos []model.RepoResult) Topology {
 	}
 
 	// Nodes
-	dbNames := map[string]map[string]bool{}
-	for _, r := range repos {
-		for _, i := range r.Config.Infra {
-			if i.Database != "" {
-				if dbNames[i.Kind] == nil {
-					dbNames[i.Kind] = map[string]bool{}
-				}
-				dbNames[i.Kind][i.Database] = true
-			}
-		}
-	}
 	for _, r := range repos {
 		n := Node{ID: RepoNodeID(r.Repo.Name), Kind: "repo", Label: r.Repo.Name, Repo: r.Repo.Name, RepoID: r.Repo.ID,
 			Lang: PrimaryLang(r), Runtime: r.Inventory.Runtime, Subtitle: subtitle(r), RepoKind: r.Type.Kind}
@@ -440,19 +532,39 @@ func Build(repos []model.RepoResult) Topology {
 	}
 	sort.Strings(infraKinds)
 	for _, k := range infraKinds {
-		n := Node{ID: InfraNodeID(k), Kind: "infra", Label: InfraLabel(k)}
-		if ts := topicsBy[k]; len(ts) > 0 {
-			for x := range ts {
+		kind := InfraKind(InfraNodeID(k))
+		n := Node{ID: InfraNodeID(k), Kind: "infra", Label: InfraLabel(kind), InfraKind: kind}
+		_, name, isStore := strings.Cut(k, "/")
+		switch {
+		case len(topicsBy[k]) > 0:
+			for x := range topicsBy[k] {
 				n.Topics = append(n.Topics, x)
 			}
 			sort.Strings(n.Topics)
-			n.Subtitle = plural(len(ts), "tópico", "tópicos")
-		} else if dbs := dbNames[k]; len(dbs) > 0 {
-			n.Subtitle = plural(len(dbs), "base de datos", "bases de datos")
-		} else {
-			n.Subtitle = "infraestructura"
+			n.Subtitle = plural(len(n.Topics), "tópico", "tópicos")
+		case isStore && !strings.HasPrefix(name, "@"):
+			n.Subtitle = "«" + name + "»"
+			if users := storeRepos[n.ID]; len(users) > 1 {
+				n.Subtitle += " · compartida por " + fmt.Sprint(len(users)) + " servicios"
+			}
+		default:
+			n.Subtitle = infraSubtitle[sdk.CatOf(kind)]
+			if n.Subtitle == "" {
+				n.Subtitle = "infraestructura"
+			}
+			if isStore && len(repos) > 1 {
+				n.Subtitle += " de " + strings.TrimPrefix(name, "@")
+			}
 		}
 		t.Nodes = append(t.Nodes, n)
+	}
+	extIDs := make([]string, 0, len(externals))
+	for id := range externals {
+		extIDs = append(extIDs, id)
+	}
+	sort.Strings(extIDs)
+	for _, id := range extIDs {
+		t.Nodes = append(t.Nodes, Node{ID: id, Kind: "external", Label: externals[id], Subtitle: "sistema externo"})
 	}
 	// Inputs and outputs per node, in words.
 	label := map[string]string{}
@@ -477,7 +589,9 @@ func Build(repos []model.RepoResult) Topology {
 					n.Inputs = append(n.Inputs, fmt.Sprintf("%s desde %s", e.Protocol, label[e.From]))
 				}
 			case e.From == n.ID && e.Kind != EdgeDep:
-				if e.Kind == EdgeAsync {
+				if e.Kind == EdgeAsync && len(e.Topics) == 0 {
+					n.Outputs = append(n.Outputs, "publica en "+label[e.To])
+				} else if e.Kind == EdgeAsync {
 					n.Outputs = append(n.Outputs, fmt.Sprintf("%s · %s", label[e.To], strings.Join(e.Topics, ", ")))
 				} else {
 					n.Outputs = append(n.Outputs, fmt.Sprintf("%s a %s", e.Protocol, label[e.To]))
@@ -531,11 +645,9 @@ func addTables(e *Edge, o model.Outbound, base string) {
 	e.Label = base + " · " + strings.Join(names, ", ")
 }
 
-func sqlLabel(db string) string {
-	if db == "mongodb" || db == "redis" {
-		return InfraLabel(db)
-	}
-	return "SQL"
+var infraSubtitle = map[string]string{
+	sdk.CatSQL: "base de datos", sdk.CatDoc: "base de datos", sdk.CatKV: "caché / clave-valor", sdk.CatSearch: "buscador",
+	sdk.CatStorage: "almacenamiento de archivos", sdk.CatQueue: "mensajería",
 }
 
 func confFor(resolved bool) string {
@@ -604,4 +716,11 @@ func (t Topology) Normalized() Topology {
 		t.Unmatched = []model.Outbound{}
 	}
 	return t
+}
+
+func appendUniq(xs []string, s string) []string {
+	if contains(xs, s) {
+		return xs
+	}
+	return append(xs, s)
 }

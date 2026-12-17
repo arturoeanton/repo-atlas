@@ -563,7 +563,11 @@ func (b *builder) walk(repo, funcID string, depth int) {
 					b.walk(te.Repo, te.HandlerFunc, depth+1)
 					b.add(Step{From: to, To: self, Label: ret, Kind: StepReturn, Confidence: conf, Evidence: te.Evidence})
 				case model.OutProduce:
-					b.add(Step{From: self, To: graph.InfraNodeID(o.Broker), Label: "publica " + o.Topic, Kind: StepEvent, Evidence: o.Evidence})
+					topic := o.Topic
+					if topic == "" {
+						topic = "(nombre en configuración)"
+					}
+					b.add(Step{From: self, To: graph.InfraNodeID(o.Broker), Label: "publica " + topic, Kind: StepEvent, Evidence: o.Evidence})
 					for _, cid := range b.ix.topo.Links[o.ID] {
 						if !b.done[cid] {
 							b.done[cid] = true
@@ -576,7 +580,11 @@ func (b *builder) walk(repo, funcID string, depth int) {
 						continue
 					}
 					dbSeen[label] = true
-					b.add(Step{From: self, To: graph.InfraNodeID(o.DB), Label: label, Kind: StepCall, Confidence: b.ix.edgeConf[selfRepo+">"+graph.InfraNodeID(o.DB)], Evidence: o.Evidence})
+					store := graph.InfraNodeID(o.DB)
+					if rr := b.ix.repos[repo]; rr != nil {
+						store = graph.StoreNodeID(*rr, o.DB)
+					}
+					b.add(Step{From: self, To: store, Label: label, Kind: StepCall, Confidence: b.ix.edgeConf[selfRepo+">"+store], Evidence: o.Evidence})
 				}
 			}
 			continue
@@ -633,24 +641,39 @@ func (b *builder) external(self string, o model.Outbound) {
 	if !o.Resolved {
 		conf = model.ConfMedium
 	}
-	if host == "" {
+	id := ""
+	if xid, xlabel, ok := graph.External(o); ok {
+		// The same node the topology draws (Stripe, api.acme.com).
+		id, label = xid, xlabel
+		if o.System != "" {
+			sub = "sistema externo · SDK"
+		} else if xlabel != host {
+			sub = host
+		}
+	} else if host == "" {
 		// The URL comes from a variable (base+"/api/tags", srv.URL): say so
 		// instead of showing the variable name as if it were a host.
 		host, sub, conf = o.BaseRef, "URL en `"+o.BaseRef+"` · sin resolver", model.ConfLow
 		label = "API externa (URL dinámica)"
 	}
-	if host == "" {
-		return
+	if id == "" {
+		if host == "" {
+			return
+		}
+		id = ExternalID(host)
 	}
-	id := ExternalID(host)
 	if _, ok := b.parts[id]; !ok {
 		b.parts[id] = Participant{ID: id, Label: label, Kind: "ext", Subtitle: sub}
 	}
-	route := o.Route
-	if route == "" {
-		route = "/"
+	call := o.Op + "()"
+	if o.System == "" {
+		route := o.Route
+		if route == "" {
+			route = "/"
+		}
+		call = o.Method + " " + route
 	}
-	b.add(Step{From: self, To: id, Label: o.Method + " " + route, Kind: StepCall, Confidence: conf, Evidence: o.Evidence})
+	b.add(Step{From: self, To: id, Label: call, Kind: StepCall, Confidence: conf, Evidence: o.Evidence})
 	b.add(Step{From: id, To: self, Label: "respuesta", Kind: StepReturn, Confidence: conf, Evidence: o.Evidence})
 }
 
@@ -910,7 +933,7 @@ func buildFlow(ix *index, e model.Entry) built {
 			if p.Label == "" {
 				p.Label = strings.SplitN(id, ":", 2)[1]
 				if strings.HasPrefix(id, "infra:") {
-					p.Label, p.Kind = graph.InfraLabel(p.Label), "infra"
+					p.Label, p.Kind = graph.InfraLabel(graph.InfraKind(id)), "infra"
 				} else {
 					p.Kind = "repo"
 				}
@@ -1002,7 +1025,7 @@ func (b *builder) collapse() ([]Step, map[string][]string) {
 
 // dbStepLabel names a database step: "SQL · save · invoices".
 func dbStepLabel(o model.Outbound) string {
-	l := "SQL · " + o.Method
+	l := graph.StoreProtocol(o.DB) + " · " + o.Method
 	if len(o.Tables) > 0 {
 		l += " · " + strings.Join(o.Tables, ", ")
 	}
