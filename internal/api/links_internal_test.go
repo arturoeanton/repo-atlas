@@ -66,3 +66,65 @@ func TestDeclaredClientLinks(t *testing.T) {
 		t.Fatal("un vínculo obsoleto no debe reconstruir la vista")
 	}
 }
+
+// What a person corrects in one repo is applied to the others that use the
+// same client: marked as learned, replaced by a declaration of their own,
+// and never when people disagree or the lesson's repos are hidden.
+func TestLearnedClientLinks(t *testing.T) {
+	all := map[string]bool{"catalog": true, "Org.DataGateway": true, "billing": true}
+	l := clientWorkspace(901)
+	b := &l.Result.Repos[2]
+	b.Clients = []model.ExternalClient{{Type: "IRepositoryClient", Methods: []string{"QueryAsync"}, Calls: 4,
+		Evidence: []model.Evidence{{Repo: "billing", Path: "Services/B.cs", Line: 9}}}}
+	client := func(v *Loaded, repo string) graph.Client {
+		t.Helper()
+		for _, c := range v.Result.Topology.Clients {
+			if c.Repo == repo {
+				return c
+			}
+		}
+		t.Fatalf("sin cliente de %s", repo)
+		return graph.Client{}
+	}
+	edge := func(v *Loaded, from, to string) bool {
+		for _, e := range declared(v.Result.Topology) {
+			if e.From == "repo:"+from && e.To == "repo:"+to {
+				return true
+			}
+		}
+		return false
+	}
+	ana := store.WorkspaceLink{FromRepo: "catalog", ClientType: "IRepositoryClient", ToRepo: "Org.DataGateway", By: "ana"}
+
+	v := restrictLinked(l, all, []store.WorkspaceLink{ana})
+	if c := client(v, "billing"); c.Target != "Org.DataGateway" || c.LearnedFrom != "catalog" || c.TargetBy != "ana" {
+		t.Fatalf("billing no aprendió de la corrección: %+v", c)
+	}
+	if !edge(v, "billing", "Org.DataGateway") {
+		t.Fatal("la conexión aprendida no se dibuja")
+	}
+	if c := client(v, "catalog"); c.LearnedFrom != "" || c.TargetBy != "ana" {
+		t.Fatalf("la declarada quedó como aprendida: %+v", c)
+	}
+	if l.Result.Repos[2].Clients[0].Target != "" {
+		t.Fatal("la vista modificó el resultado guardado")
+	}
+
+	// billing has a declaration of its own, and it differs: nothing is learned.
+	own := store.WorkspaceLink{FromRepo: "billing", ClientType: "IRepositoryClient", ToRepo: "catalog", By: "luis"}
+	v = restrictLinked(l, all, []store.WorkspaceLink{ana, own})
+	if c := client(v, "billing"); c.Target != "catalog" || c.LearnedFrom != "" || c.TargetBy != "luis" {
+		t.Fatalf("la declaración propia no manda: %+v", c)
+	}
+
+	// The repo the lesson comes from is hidden: this user learns nothing from it.
+	v = restrictLinked(l, map[string]bool{"Org.DataGateway": true, "billing": true}, []store.WorkspaceLink{ana})
+	if c := client(v, "billing"); c.Target != "" || c.LearnedFrom != "" {
+		t.Fatalf("aprendió de un repo que no ve: %+v", c)
+	}
+	// The target is hidden: no edge to it.
+	v = restrictLinked(l, map[string]bool{"catalog": true, "billing": true}, []store.WorkspaceLink{ana})
+	if c := client(v, "billing"); c.Target != "" {
+		t.Fatalf("aprendió un destino que no ve: %+v", c)
+	}
+}

@@ -54,10 +54,12 @@ function ClientCard({ slug, c, repos, canEdit }: { slug: string; c: TopologyClie
         <div className="gv-client-row">
           <span>Va a <strong>{c.target}</strong>{byCode
             ? <span className="muted"> · detectado en el código</span>
-            : c.target_by && <span className="muted"> · declarado por {c.target_by}</span>}</span>
+            : c.learned_from
+              ? <span className="muted"> · aprendido: {c.target_by || 'alguien'} declaró lo mismo para {c.learned_from}</span>
+              : c.target_by && <span className="muted"> · declarado por {c.target_by}</span>}</span>
           {canEdit && <>
             <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setPicking(true)}>Cambiar</button>
-            {!byCode && <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void save('')}>Quitar</button>}
+            {!byCode && !c.learned_from && <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void save('')}>Quitar</button>}
           </>}
         </div>
       ) : c.suggest && !picking ? (

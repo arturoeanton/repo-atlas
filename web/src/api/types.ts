@@ -47,6 +47,8 @@ export interface GraphEdge {
 export interface TopologyClient {
   repo: string; type: string; namespace?: string; package?: string; methods: string[]; calls: number; evidence: Evidence[]
   target?: string; target_by?: string
+  /** the target was learned from what a person declared for this repo */
+  learned_from?: string
   suggest?: { repo: string; key: string; evidence: Evidence }
 }
 export interface GraphStoreUser { repo: string; access: string; reads?: string[]; writes?: string[]; evidence?: Evidence }
