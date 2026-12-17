@@ -133,15 +133,15 @@ describe('SummaryPage', () => {
   })
 
   it('lists several repos in a grid', async () => {
-    const ws = { ...WS, repos: [repoInfo(1, 'goscim'), repoInfo(2, 'tudely2')] }
+    const ws = { ...WS, repos: [repoInfo(1, 'goscim'), repoInfo(2, 'tienda-py')] }
     const { container } = { container: document.body }
     setup([
       { repo: 'goscim', card: card('goscim'), ai: AI, status: 'ready' },
-      { repo: 'tudely2', card: card('tudely2'), ai: null, status: 'unavailable' },
+      { repo: 'tienda-py', card: card('tienda-py'), ai: null, status: 'unavailable' },
     ], AI_OFF, ws)
     expect(await screen.findAllByRole('article')).toHaveLength(2)
     expect(container.querySelector('.sum-grid.multi')).not.toBeNull()
     expect(screen.getByText('Qué hace cada repositorio, para entenderlo en 30 segundos · 2 repositorios')).toBeInTheDocument()
-    expect(within(screen.getByRole('article', { name: 'tudely2' })).getByText(/tudely2 es un servicio backend/)).toBeInTheDocument()
+    expect(within(screen.getByRole('article', { name: 'tienda-py' })).getByText(/tienda-py es un servicio backend/)).toBeInTheDocument()
   })
 })

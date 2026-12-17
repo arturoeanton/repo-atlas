@@ -348,7 +348,7 @@ El FN restante (`known.txt`): `JdbcTemplate.update("… '" + id + "'")` no lo de
 | goscim | 0 (37) → 94 (9) | 0 (79) → 64 (79) |
 | go-r2-ide | 0 (100) → 80 (32) | 0 (196) → 52 (196) |
 
-Los workspaces de mattear-com (tudely2, viaturnos) no se re-midieron en esta sesión: sus archivos viven en `repo_files` de Postgres y la máquina estaba cargada por las otras sesiones; queda pendiente.
+Los workspaces privados (tienda-py, turnos-go) no se re-midieron en esta sesión: sus archivos viven en `repo_files` de Postgres y la máquina estaba cargada por las otras sesiones; queda pendiente.
 
 ### Triage manual: 30 primeros hallazgos de seguridad (después)
 
@@ -392,7 +392,7 @@ Antes los 30 primeros eran: 26 `command-injection` alto (FP: binarios de `LookPa
 - `routerAuth` no distingue rutas montadas por la misma función desde un grupo protegido y otro abierto: exige que todas las llamadas estén protegidas (se inclina por reportar).
 - Express: rutas de otro archivo montadas antes de `app.use(auth)` siguen contando como protegidas.
 - XSS en JS de navegador sin framework sigue siendo «revisar»: no se sigue el dato entre funciones.
-- Re-medir los workspaces de mattear-com.
+- Re-medir los workspaces privados.
 
 ## Sesión 9: concurrencia, jobs y base de datos
 
@@ -457,11 +457,11 @@ Foco: estados de carga, error y vacío; XSS con contenido del repo; accesibilida
 
 ## Sesión 10: experiencia de punta a punta
 
-Se reinició la API con el código final (aplica la migración `00002_concurrency`) y se reanalizaron acme, goscim, go-r2-ide, tudely2 y viaturnos. Después se revisaron con capturas los datos reales de cada vista. Los bugs que aparecieron solo con repos reales:
+Se reinició la API con el código final (aplica la migración `00002_concurrency`) y se reanalizaron acme, goscim, go-r2-ide, tienda-py y turnos-go. Después se revisaron con capturas los datos reales de cada vista. Los bugs que aparecieron solo con repos reales:
 
 | Sev. | Dónde | Causa | Arreglo | Test |
 |---|---|---|---|---|
-| Alta | `inspect/security.go` (clientes HTTP de Python) | `db.session.delete(x)` de SQLAlchemy contaba como cliente HTTP: tudely2 mostraba 5 SSRF de severidad alta falsos. | `session`/`client`/`http` solo cuentan sueltos o sobre `self.`; `requests`/`httpx` siguen igual. | Corpus `py/fastapp/app/admin.py` (sin el arreglo falla con FP `ssrf`) |
+| Alta | `inspect/security.go` (clientes HTTP de Python) | `db.session.delete(x)` de SQLAlchemy contaba como cliente HTTP: tienda-py mostraba 5 SSRF de severidad alta falsos. | `session`/`client`/`http` solo cuentan sueltos o sobre `self.`; `requests`/`httpx` siguen igual. | Corpus `py/fastapp/app/admin.py` (sin el arreglo falla con FP `ssrf`) |
 | Media | `inventory` → `pipeline` | Saltear archivos minificados (exclusión esperada) marcaba el análisis como «parcial». | Nuevo `inventory.Result.Notes` para exclusiones esperadas; `Skipped` (que degrada) queda para presupuesto o truncado. | `TestMinifiedFilesAreNotesNotSkips`, `TestPipelineHostileRepo` |
 | Media | `datamodel/repo.go` (motor) | Sin import de driver, el motor quedaba en «Base de datos» aunque el código dijera `SQLALCHEMY_DATABASE_URI = "sqlite:///…"`. | El motor se deduce de URIs de conexión (`sqlite`, `postgresql(+driver)`, `mysql`, `mssql`, `mongodb`, `jdbc:`) cuando no hay otra señal. | `TestEngineFromConnectionURI` |
 | Baja | `flows/flows.go`, `Sequence.tsx` | Una URL tomada de una variable (`base+"/api/tags"`, `srv.URL`) aparecía como participante `base` y se contaba como «infraestructura». | Se rotula «API externa (URL dinámica)» con el subtítulo «URL en `base` · sin resolver»; el subtítulo del flujo separa infraestructura de APIs externas. | Sequence.test |
@@ -546,8 +546,8 @@ Bugs encontrados al construirlas:
   - Por vista se dibujan 30 tipos (siempre incluido el elegido) y 16 de otros paquetes. El buscador indexa 6.000.
 - **Probado** contra las fuentes reales de cuatro workspaces:
   - go-r2-ide (935 tipos, 0,2 s).
-  - viaturnos: `ResendClient` implementa `reminders.Sender` aunque su firma devuelve `Delivery` y la interfaz `email.Delivery`.
-  - tudely2: las 10 relaciones `db.relationship('…')` de SQLAlchemy, con la línea exacta.
+  - turnos-go: `ResendClient` implementa `reminders.Sender` aunque su firma devuelve `Delivery` y la interfaz `email.Delivery`.
+  - tienda-py: las 10 relaciones `db.relationship('…')` de SQLAlchemy, con la línea exacta.
   - acme.
 - Tests: `internal/analysis/classes` (Go, Java, C#, TypeScript, Python y Kotlin), `TestClassDiagram` (API) y `Classes.test.tsx`. axe y el recorrido de pestañas incluyen la vista.
 
@@ -559,17 +559,17 @@ Bugs encontrados al construirlas:
   - Entiende `IN (…)`, `<>` y alias en `UPDATE … FROM` (un `s.status` de otra tabla no cuenta como guardia).
   - `DEFAULT 'X'` y los literales de `INSERT` marcan el estado inicial; `CHECK (status IN …)` da el conjunto de estados; `SET status = $1` queda como escritura dinámica.
 - Las transiciones sin guardia salen de «cualquier estado» (`*`) en vez de adivinar el origen. Vale también para los enums.
-- Resultado: viaturnos pasó de 3 máquinas a 11 y go-ia-government de 0 a 8. tudely2 y goscim siguen en 0 porque no tienen estados.
+- Resultado: turnos-go pasó de 3 máquinas a 11 y go-ia-government de 0 a 8. tienda-py y goscim siguen en 0 porque no tienen estados.
 
 ### Completar con IA
 - **Estados:**
   - La IA recibe solo las escrituras dinámicas y las líneas con literales de estado que el detector no explicó.
   - Verificación: la línea citada escribe el estado destino (o una constante con ese valor, como `core.TenantActive` → `ACTIVE`). Si la transición dice venir de un estado concreto, la guardia tiene que estar en el mismo archivo y como mucho 60 líneas antes.
-  - Medido: go-ia-government 14 aceptadas y 4 rechazadas; viaturnos 6 y 8; go-r2-ide 5 y 0.
+  - Medido: go-ia-government 14 aceptadas y 4 rechazadas; turnos-go 6 y 8; go-r2-ide 5 y 0.
 - **URLs dinámicas en Secuencia:**
   - La IA recibe la función que llama y los sitios donde se define la base, con dos saltos como máximo; se saltean tests y vendor.
   - Verificación: el valor aparece literal en la línea citada.
-  - Resueltas: go-r2-ide 4/8, viaturnos 3/3, go-ia-government 3/4, goscim 1/3, tudely2 0 (correcto: las URLs vienen de la base).
+  - Resueltas: go-r2-ide 4/8, turnos-go 3/3, go-ia-government 3/4, goscim 1/3, tienda-py 0 (correcto: las URLs vienen de la base).
 - **Agente:** `Workspace.LoadCompletions` le pasa al agente lo que completó la IA (modelo de datos, estados y URLs). Antes `DataModelAI` nunca llegaba al agente.
 
 ### SQL explicado (`internal/analysis/sqlexplain`)
@@ -581,7 +581,7 @@ Bugs encontrados al construirlas:
     - Consulta sin filtro por la columna de tenant en un esquema multi-tenant: bajo si busca por id, medio si abarca todos los tenants.
     - `SELECT *` (bajo).
     - Lectura sin WHERE ni LIMIT (bajo).
-  - Viaturnos: 195 de 195 consultas explicadas y 34 complejas.
+  - Turnos-go: 195 de 195 consultas explicadas y 34 complejas.
 - **Capa 2, IA a pedido:** solo para consultas complejas (la API responde 409 en las simples).
   - La IA recibe la consulta y la función que la ejecuta.
   - Toda oración que nombre algo que no está en el SQL se descarta; si el resumen no se puede verificar, se rechaza la respuesta entera.
@@ -589,11 +589,11 @@ Bugs encontrados al construirlas:
 - El SQL guardado pasó de 300 a 4000 caracteres: con 300, las frases salían cortadas.
 
 ### Otros arreglos de esta ronda
-- **Python:** `db.session.delete(x)` (SQLAlchemy) se tomaba como un DELETE HTTP. Ahora `session` o `client` solo cuentan como HTTP si el archivo importa requests, httpx, aiohttp, urllib3 o niquests, y nunca si vienen de `db.session`. En tudely2, las llamadas «externas» bajaron de 6 a 2, y las 2 son reales.
+- **Python:** `db.session.delete(x)` (SQLAlchemy) se tomaba como un DELETE HTTP. Ahora `session` o `client` solo cuentan como HTTP si el archivo importa requests, httpx, aiohttp, urllib3 o niquests, y nunca si vienen de `db.session`. En tienda-py, las llamadas «externas» bajaron de 6 a 2, y las 2 son reales.
 - **Topología con un solo repo** (go-netcore): la API devolvía `edges: null` y la página quedaba en blanco. Ahora la topología siempre trae listas vacías, también los resultados viejos, y el cliente normaliza.
 - **«Monorepo» sin paquetes:** un repo con manifiestos en 3 subdirectorios (por ejemplo un compilador Go con un runtime .NET) se marcaba como monorepo aunque la etapa de monorepo no encontrara paquetes. Ahora se reclasifica (go-netcore → backend), salvo que declare un workspace (pnpm, go.work…).
 - **«Explicar con IA» fallaba seguido (es decir, «el proveedor no respondió correctamente»).**
   - Causa 1: `ExtractJSON` cortaba el bloque ```json``` en el primer triple acento grave, incluso cuando estaba dentro de un texto del JSON. Ahora prueba el bloque corto, el bloque largo y la respuesta entera. Además, la explicación de SQL reintenta una vez si la respuesta no es JSON.
   - Causa 2: la verificación rechazaba literales citados tal cual (`'America/Argentina/Buenos_Aires'`). Ahora acepta todo texto que aparezca literalmente en el SQL.
   - Cuando la verificación rechaza una respuesta, la API devuelve 422 con el nombre que no está en el SQL, en lugar de culpar al proveedor.
-  - Medido: 8 de 8 regeneraciones bien en viaturnos; antes fallaban 2 de 6.
+  - Medido: 8 de 8 regeneraciones bien en turnos-go; antes fallaban 2 de 6.
