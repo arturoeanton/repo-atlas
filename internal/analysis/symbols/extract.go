@@ -138,7 +138,11 @@ func ExtractFileCtx(ctx context.Context, langKey, path string, src []byte) (fact
 	}
 	defer tree.Close()
 	e := &extractor{lang: l, path: path, src: src, byNodeStart: map[uint]string{}, expired: expired}
-	e.run(tree.RootNode())
+	if l.query == nil {
+		e.runDart(tree.RootNode())
+	} else {
+		e.run(tree.RootNode())
+	}
 	if e.timedOut {
 		return model.Facts{}, fmt.Errorf("%s: %w", path, ErrParseBudget)
 	}
