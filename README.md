@@ -159,7 +159,7 @@ make ai-bridge   # necesario solo con docker: expone el agy del host al contened
 make eval-ai     # 19 preguntas sobre el demo; aprueba con ≥ 2/3 criterios
 ```
 
-- **IA de tu organización**: cualquier servicio compatible con la API de chat de OpenAI —la pasarela propia de la empresa, LiteLLM, vLLM, Azure detrás de un proxy…—. Se configura con la dirección base (la misma `base_url` que usaría un SDK de OpenAI, p. ej. `https://ia.tu-organizacion.com/v1`), la clave o token si lo pide y el nombre del modelo: `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`, o desde la interfaz. Cuando está configurado es el primero que se usa. Si el servicio no publica `/models`, basta con indicar el modelo. `OPENAI_LIVE_BASE_URL=… go test ./internal/ai -run TestOpenAILive -v` lo prueba contra el servicio real.
+- **OpenAI Connector** (la IA de tu organización): cualquier servicio compatible con la API de chat de OpenAI —la pasarela propia de la empresa, LiteLLM, vLLM, Azure detrás de un proxy…—. Se configura con la dirección base (la misma `base_url` que usaría un SDK de OpenAI, p. ej. `https://ia.tu-organizacion.com/v1`), la clave o token si lo pide y el nombre del modelo: `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`, o desde la interfaz. Cuando está configurado es el primero que se usa. Si el servicio no publica `/models`, basta con indicar el modelo. `OPENAI_LIVE_BASE_URL=… go test ./internal/ai -run TestOpenAILive -v` lo prueba contra el servicio real.
 - **agy**: inicia sesión una vez en el host con `agy`.
 - **LM Studio**: carga un modelo y activa el servidor en `:1234`.
 - **Ollama**: Ollama Cloud con una clave de [ollama.com/settings/keys](https://ollama.com/settings/keys) (`OLLAMA_API_KEY` o desde la interfaz), o tu servidor Ollama (`OLLAMA_URL`).

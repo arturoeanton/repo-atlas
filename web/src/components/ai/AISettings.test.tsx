@@ -70,8 +70,8 @@ describe('Configuración de IA', () => {
   it('the organization\'s own provider asks for its address, key and model, and saves them', async () => {
     const fetch = mockFetch({ '/api/ai/settings': BASE, '/api/ai/models': { models: [{ id: 'corp-large' }, { id: 'corp-small' }] } })
     const d = await open()
-    await userEvent.click(within(d).getByRole('radio', { name: /IA de tu organización/ }))
-    const panel = within(d).getByRole('region', { name: 'Configuración de IA de tu organización' })
+    await userEvent.click(within(d).getByRole('radio', { name: /OpenAI Connector/ }))
+    const panel = within(d).getByRole('region', { name: 'Configuración de OpenAI Connector' })
     // Nothing can be tested until there is an address.
     expect(within(panel).getByRole('button', { name: 'Probar conexión' })).toBeDisabled()
     await userEvent.type(within(panel).getByLabelText('Dirección base'), 'https://ia.acme.example/v1')
