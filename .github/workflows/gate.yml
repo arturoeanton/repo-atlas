@@ -36,6 +36,8 @@ jobs:
         with:
           dotnet-version: "11.0.x"
       - run: cd web && npm ci
+      - name: Let Chrome keep its sandbox (the report's PDF)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Cache of the gate (public repos, NuGet packages)
         uses: actions/cache@v4
         with:
