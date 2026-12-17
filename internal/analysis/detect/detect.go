@@ -46,6 +46,9 @@ type Result struct {
 }
 
 type detector struct {
+	// extStubs are the variables that hold a gRPC client built from stubs of
+	// an external package: file -> variable -> service.
+	extStubs  map[string]map[string]string
 	in        Input
 	res       *Resolver
 	funcs     map[string]model.Function
@@ -169,6 +172,7 @@ func Run(in Input) Result {
 	d.jsClients()
 	d.javaInjectedStubs()
 	d.outbounds()
+	d.externalStubCalls()
 	d.csContainers()
 	d.csClientHosts()
 	d.declaredEnv()
@@ -1138,6 +1142,7 @@ func (d *detector) outbounds() {
 	ormModels := d.jsORMModels()
 	wrapper := d.localDBWrappers(repoDB)
 	d.res.Declared = d.declaredValue
+	stubMods := d.stubModules()
 	defer func() { d.res.File = "" }()
 	for _, c := range d.in.Facts.Calls {
 		if f, ok := d.funcs[c.Func]; ok && f.Test {
@@ -1175,6 +1180,12 @@ func (d *detector) outbounds() {
 				d.addOut(model.Outbound{Kind: model.OutGRPC, Service: m[1], FromFunc: c.Func, Resolved: true, Evidence: ev})
 				continue
 			}
+		}
+		if svc := d.externalStub(c, stubMods); svc != "" {
+			d.noteStub(c, svc)
+			d.addClient(svc, ev)
+			d.addOut(model.Outbound{Kind: model.OutGRPC, Service: svc, FromFunc: c.Func, Resolved: true, Evidence: ev})
+			continue
 		}
 		// Go: a value of a catalogued SDK (S3, Redis, MongoDB, Stripe…),
 		// by the type the code declares.

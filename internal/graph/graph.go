@@ -415,6 +415,7 @@ func Build(repos []model.RepoResult) Topology {
 	}
 	infraUsed := map[string]bool{}
 	externals := map[string]string{}    // node id -> label
+	externalSub := map[string]string{}  // node id -> what it is, when not a plain external system
 	storeRepos := map[string][]string{} // store node id -> repos that use it
 	topicsBy := map[string]map[string]bool{}
 
@@ -522,6 +523,19 @@ func Build(repos []model.RepoResult) Topology {
 				}
 				if targetRepo == "" {
 					t.Unmatched = append(t.Unmatched, o)
+					// A service nobody in the workspace serves (its repo is not
+					// here; the client is built from stubs of a package): the
+					// call is in the code, so it is on the map, with what is
+					// known of the other side — its name. One the repo serves
+					// itself is a call between its own programs.
+					if svc := lastSeg(o.Service); svc != "" && len(targets) == 0 {
+						id := ExternalNodeID("grpc:" + strings.ToLower(svc))
+						externals[id], externalSub[id] = svc, "servicio gRPC · sin código analizado en el workspace"
+						e := addEdge(from, id, EdgeSync, "gRPC", "gRPC", model.ConfHigh, o.Evidence)
+						if o.RPC != "" && len(e.Routes) < 12 && !contains(e.Routes, svc+"/"+o.RPC) {
+							e.Routes = append(e.Routes, svc+"/"+o.RPC)
+						}
+					}
 					continue
 				}
 				e := addEdge(from, RepoNodeID(targetRepo), EdgeSync, "gRPC", "gRPC", model.ConfHigh, o.Evidence)
@@ -667,7 +681,11 @@ func Build(repos []model.RepoResult) Topology {
 	}
 	sort.Strings(extIDs)
 	for _, id := range extIDs {
-		t.Nodes = append(t.Nodes, Node{ID: id, Kind: "external", Label: externals[id], Subtitle: "sistema externo"})
+		sub := "sistema externo"
+		if externalSub[id] != "" {
+			sub = externalSub[id]
+		}
+		t.Nodes = append(t.Nodes, Node{ID: id, Kind: "external", Label: externals[id], Subtitle: sub})
 	}
 	// Data stores and shared data: on the store and on each repo involved.
 	t.Stores = Stores(repos)
@@ -847,4 +865,12 @@ func appendUniq(xs []string, s string) []string {
 		return xs
 	}
 	return append(xs, s)
+}
+
+// lastSeg is the name of a gRPC service without its package: «acme.v1.Orders».
+func lastSeg(s string) string {
+	if i := strings.LastIndexByte(s, '.'); i >= 0 {
+		return s[i+1:]
+	}
+	return s
 }

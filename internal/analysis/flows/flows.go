@@ -897,7 +897,7 @@ func (b *builder) externalGRPC(self string, o model.Outbound) {
 	}
 	id := "ext:grpc:" + strings.ToLower(svc)
 	if _, ok := b.parts[id]; !ok {
-		b.parts[id] = Participant{ID: id, Label: svc, Kind: "ext", Subtitle: "servicio gRPC · sin código en el workspace"}
+		b.parts[id] = Participant{ID: id, Label: svc, Kind: "ext", Subtitle: "servicio gRPC · sin código analizado en el workspace"}
 	}
 	ret := "respuesta"
 	if out := b.ix.protoOut[o.Service+"/"+strings.ToLower(o.RPC)]; out != "" {
