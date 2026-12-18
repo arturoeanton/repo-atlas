@@ -85,6 +85,27 @@ describe('ReposPage', () => {
     expect(JSON.parse(String((call as unknown as [string, RequestInit])[1].body))).toEqual({ repo_ids: [1] })
   })
 
+  it('imports a repo list: selects the matches and reports the rest', async () => {
+    mockFetch({ '/api/me': me, '/api/repos': fixture })
+    renderAt(ui, '/repos', '/*')
+    await screen.findByText('3 / 11')
+    await userEvent.click(screen.getByLabelText('Seleccionar acme/design-tokens')) // replaced by the import
+    const file = new File(['https://github.com/acme/billing\nACME/API-GATEWAY.git\nacme/no-existe: nota\n'], 'lista.txt', { type: 'text/plain' })
+    await userEvent.upload(screen.getByLabelText('Archivo con la lista de repositorios'), file)
+
+    const dlg = await screen.findByRole('dialog', { name: 'Importación terminada' })
+    expect(dlg).toHaveTextContent('Encontrados: 2')
+    expect(dlg).toHaveTextContent('No encontrados: 1')
+    expect(within(within(dlg).getByRole('list', { name: 'No encontrados' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['acme/no-existe'])
+    await userEvent.click(within(dlg).getByRole('button', { name: 'Aceptar' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    expect(screen.getByRole('button', { name: 'Analizar seleccionados (2)' })).toBeEnabled()
+    expect(screen.getByLabelText('Seleccionar acme/billing')).toBeChecked()
+    expect(screen.getByLabelText('Seleccionar acme/api-gateway')).toBeChecked()
+    expect(screen.getByLabelText('Seleccionar acme/design-tokens')).not.toBeChecked()
+  })
+
   it('passes filters to the API and reads ?q= from the URL', async () => {
     const fn = mockFetch({ '/api/me': me, '/api/repos': fixture })
     renderAt(ui, '/repos?q=billing', '/*')

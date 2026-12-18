@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { ApiError, post, startAnalysis, useMe, useRepos } from '../api/client'
+import { ApiError, api, post, startAnalysis, useMe, useRepos } from '../api/client'
 import type { ReposResponse } from '../api/types'
 import { AppHeader } from '../components/AppHeader'
 import { Icon } from '../components/Icon'
 import { ago } from '../lib'
 import { RepoRowView } from './repos/RepoRowView'
+import { ImportDialog } from './repos/ImportDialog'
+import { matchRepoList } from './repos/importList'
 import './repos/repos.css'
 
 const PAGE = 8
+// Same limit as the server (internal/api/repos.go, createAnalysis).
+const MAX_ANALYSIS = 50
 const KINDS: [string, string][] = [['monorepo', 'Monorepo'], ['service', 'Servicio'], ['frontend', 'Frontend'], ['library', 'Librería'], ['application', 'Aplicación']]
 const VIS: [string, string][] = [['', 'Todos'], ['private', 'Privados'], ['public', 'Públicos']]
 
@@ -51,7 +55,7 @@ export default function ReposPage() {
   useEffect(() => { setShown(PAGE) }, [paramKey])
 
   const [selected, setSelected] = useState<Set<number>>(new Set())
-  const [busy, setBusy] = useState<'sync' | 'analyze' | number | null>(null)
+  const [busy, setBusy] = useState<'sync' | 'analyze' | 'import' | number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [synced, setSynced] = useState<number | null>(null)
 
@@ -111,6 +115,27 @@ export default function ReposPage() {
     }
   }
 
+  // Import: matches a .txt/.csv list against every synced repo (not just the
+  // filtered rows) and replaces the selection with what it found.
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [imported, setImported] = useState<{ file: string; found: number; missing: string[] } | null>(null)
+  const importFile = async (file: File | undefined) => {
+    if (!file) return
+    setBusy('import')
+    setError(null)
+    try {
+      const [text, all] = await Promise.all([file.text(), api<ReposResponse>('/api/repos')])
+      const res = matchRepoList(text, all.repos)
+      setSelected(new Set(res.ids))
+      setImported({ file: file.name, found: res.ids.length, missing: res.missing })
+    } catch (e) {
+      setError(errMsg(e))
+    } finally {
+      setBusy(null)
+      if (fileRef.current) fileRef.current.value = '' // the same file can be imported again
+    }
+  }
+
   const subtitle = data
     ? [me.data?.login, `${plural(data.total, 'repo', 'repos')} en ${plural(data.orgs.length, 'organización', 'organizaciones')}`,
       data.synced_at ? `sincronizado ${ago(data.synced_at)}` : 'sin sincronizar'].filter(Boolean).join(' · ')
@@ -130,6 +155,12 @@ export default function ReposPage() {
               aria-describedby={canSync ? undefined : 'sync-hint'} title={canSync ? undefined : 'Necesitas iniciar sesión con un token de GitHub para sincronizar'}>
               <Icon name="refresh" /><span>{busy === 'sync' ? 'Sincronizando…' : 'Sincronizar'}</span>
             </button>
+            <button type="button" className="btn" onClick={() => fileRef.current?.click()} disabled={busy !== null}
+              title="Carga un .txt o .csv con un repositorio por línea (owner/repo, URL de GitHub o nombre) y los selecciona">
+              <Icon name="upload" /><span>{busy === 'import' ? 'Importando…' : 'Importar'}</span>
+            </button>
+            <input ref={fileRef} type="file" accept=".txt,.csv,text/plain,text/csv" hidden aria-label="Archivo con la lista de repositorios"
+              onChange={(e) => void importFile(e.target.files?.[0])} />
             <button type="button" className="btn btn-primary" disabled={!selectedIds.length || busy !== null} onClick={() => void analyze(selectedIds, 'analyze')}>
               <span>{busy === 'analyze' ? 'Iniciando análisis…' : `Analizar seleccionados (${selectedIds.length})`}</span>
             </button>
@@ -137,6 +168,7 @@ export default function ReposPage() {
         </div>
 
         {error && <div className="error-box" role="alert">{error}</div>}
+        {imported && <ImportDialog {...imported} limit={MAX_ANALYSIS} onClose={() => setImported(null)} />}
         {synced !== null && <div role="status" className="repos-foot">Sincronización completa: {plural(synced, 'repositorio', 'repositorios')}.</div>}
 
         {repos.isError && !data ? (
