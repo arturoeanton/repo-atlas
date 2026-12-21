@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -177,6 +178,39 @@ func visibleCode(c metrics.CodeHealth, visible func(string) bool) metrics.CodeHe
 	return out
 }
 
+// pickSections keeps the sections whose ids ?sections= lists (comma-separated,
+// in the report's own order); without the parameter, the whole report. The
+// cover is always there. Unknown ids are ignored; none left is a 400.
+func pickSections(c fiber.Ctx, rep report.Report) (report.Report, error) {
+	q := strings.TrimSpace(c.Query("sections"))
+	if q == "" {
+		return rep, nil
+	}
+	want := map[string]bool{}
+	for i, id := range strings.Split(q, ",") {
+		if i >= maxListParam {
+			break
+		}
+		want[strings.TrimSpace(id)] = true
+	}
+	kept := rep.Sections[:0:0]
+	for _, sec := range rep.Sections {
+		if want[sec.ID] {
+			kept = append(kept, sec)
+		}
+	}
+	if len(kept) == 0 {
+		return rep, fail(fiber.StatusBadRequest, "elige al menos una sección del informe")
+	}
+	rep.Sections = kept
+	return rep, nil
+}
+
+// reportFor builds the report and applies ?sections=.
+func (s *Server) reportFor(c fiber.Ctx, w *wsCtx) (report.Report, error) {
+	return pickSections(c, s.buildReport(c.Context(), w))
+}
+
 func reportFilename(slug, ext string) string {
 	return fmt.Sprintf("repoatlas-%s-%s.%s", slugify(slug), time.Now().Format("2006-01-02"), ext)
 }
@@ -187,7 +221,11 @@ func (s *Server) reportMarkdown(c fiber.Ctx) error {
 	if err := needResult(w); err != nil {
 		return err
 	}
-	md := report.Markdown(s.buildReport(c.Context(), w))
+	rep, err := s.reportFor(c, w)
+	if err != nil {
+		return err
+	}
+	md := report.Markdown(rep)
 	c.Set("Content-Type", "text/markdown; charset=utf-8")
 	c.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, reportFilename(w.WS.Slug, "md")))
 	c.Set("Cache-Control", "no-store")
@@ -200,7 +238,11 @@ func (s *Server) reportHTML(c fiber.Ctx) error {
 	if err := needResult(w); err != nil {
 		return err
 	}
-	page := report.HTML(s.buildReport(c.Context(), w))
+	rep, err := s.reportFor(c, w)
+	if err != nil {
+		return err
+	}
+	page := report.HTML(rep)
 	c.Set("Content-Type", "text/html; charset=utf-8")
 	c.Set("Content-Security-Policy", report.HTMLCSP)
 	c.Set("X-Content-Type-Options", "nosniff")
@@ -218,11 +260,14 @@ func (s *Server) reportPDF(c fiber.Ctx) error {
 	if err := needResult(w); err != nil {
 		return err
 	}
+	rep, err := s.reportFor(c, w)
+	if err != nil {
+		return err
+	}
 	r, err := pdf.Default()
 	if err != nil {
 		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "pdf_unavailable", "message": PDFUnavailableMessage})
 	}
-	rep := s.buildReport(c.Context(), w)
 	buf, err := r.Render(c.Context(), report.HTML(rep), pdf.Options{Header: "RepoAtlas · Informe de análisis · " + rep.Meta.Name})
 	if err != nil {
 		// Never log the report itself: only the workspace and the error.

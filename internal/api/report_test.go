@@ -88,6 +88,28 @@ func TestAPIReport(t *testing.T) {
 		t.Fatal("report.html filtra un secreto o pide recursos externos")
 	}
 
+	// ?sections= keeps only those sections, in the report's order; the cover stays.
+	code, _, b = c.get("/api/workspaces/acme/report.md?sections=seguridad,topologia,inventada")
+	part := string(b)
+	if code != 200 || !strings.Contains(part, "# Informe de análisis") {
+		t.Fatalf("report.md?sections: %d %.200s", code, b)
+	}
+	if !regexp.MustCompile(`(?m)^## 1\. Topología`).MatchString(part) || !regexp.MustCompile(`(?m)^## 2\. Seguridad`).MatchString(part) {
+		t.Errorf("report.md?sections no numera Topología y Seguridad como 1 y 2")
+	}
+	for _, gone := range []string{"Resumen ejecutivo", "Modelo de datos", "Apéndice"} {
+		if regexp.MustCompile(`(?m)^## \d+\. ` + regexp.QuoteMeta(gone)).MatchString(part) {
+			t.Errorf("report.md?sections incluye %q, que no se pidió", gone)
+		}
+	}
+	code, _, b = c.get("/api/workspaces/acme/report.html?sections=datos")
+	if code != 200 || !strings.Contains(string(b), `id="datos"`) || strings.Contains(string(b), `id="seguridad"`) {
+		t.Errorf("report.html?sections=datos: %d", code)
+	}
+	if code, _, _ := c.get("/api/workspaces/acme/report.md?sections=inventada"); code != 400 {
+		t.Errorf("informe sin ninguna sección válida: %d, quiero 400", code)
+	}
+
 	if code, _, _ := c.get("/api/workspaces/nope/report.md"); code != 404 {
 		t.Fatalf("informe de un workspace inexistente: %d", code)
 	}
